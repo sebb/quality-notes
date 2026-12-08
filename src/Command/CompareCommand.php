@@ -6,14 +6,17 @@ namespace Sebb\QualityNotes\Command;
 
 use Sebb\QualityNotes\Config\ProjectConfigLoader;
 use Sebb\QualityNotes\Diff\QualityComparator;
+use Sebb\QualityNotes\Diff\QualityDiff;
 use Sebb\QualityNotes\Git\BaselineResolutionStrategy;
 use Sebb\QualityNotes\Git\GitNotesStorageFactoryInterface;
+use Sebb\QualityNotes\Report\CodeQualityReport;
 use Sebb\QualityNotes\Report\ConsoleFormatter;
 use Sebb\QualityNotes\Report\GitLabCodeQualityFormatter;
 use Sebb\QualityNotes\Report\JsonFormatter;
 use Sebb\QualityNotes\Report\MarkdownFormatter;
 use Sebb\QualityNotes\Report\ReportFileWriter;
 use Sebb\QualityNotes\Report\ReportFormat;
+use Sebb\QualityNotes\Report\SarifFormatter;
 use Sebb\QualityNotes\Snapshot\SnapshotAssembler;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Attribute\Option;
@@ -34,6 +37,7 @@ final readonly class CompareCommand
         private MarkdownFormatter $markdownFormatter,
         private JsonFormatter $jsonFormatter,
         private GitLabCodeQualityFormatter $gitLabCodeQualityFormatter,
+        private SarifFormatter $sarifFormatter,
         private ReportFileWriter $fileWriter,
         private SnapshotAssembler $snapshotAssembler,
         private GitNotesStorageFactoryInterface $storageFactory,
@@ -90,6 +94,8 @@ final readonly class CompareCommand
         ?float $newFileCoverageThreshold = null,
         #[Option(description: 'Write a GitLab Code Quality (CodeClimate JSON) report to a file')]
         ?string $gitlabCodequality = null,
+        #[Option(description: 'Write a SARIF 2.1.0 report to a file')]
+        ?string $sarif = null,
     ): int {
         $errorOutput = $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output;
         $effectiveWorkspace = $workspace ?? (getcwd() ?: null);
@@ -105,6 +111,7 @@ final readonly class CompareCommand
             $effectiveStrategy = $projectConfig->resolveStrategy($strategy);
             $effectiveRef = $projectConfig->resolveRef($ref);
             $effectiveGitlabCodequality = $projectConfig->resolveGitlabCodequality($gitlabCodequality);
+            $effectiveSarif = $projectConfig->resolveSarif($sarif);
             $gates = $projectConfig->resolveGates(
                 failUnder: $failUnder,
                 maxDrop: $maxDrop,
@@ -145,25 +152,8 @@ final readonly class CompareCommand
             ReportFormat::Json => $output->write($this->jsonFormatter->format($qualityDiff)),
         };
 
-        if ($effectiveGitlabCodequality !== null) {
-            try {
-                $report = $this->gitLabCodeQualityFormatter->format($qualityDiff, $effectiveNewFileCoverageThreshold);
-                $this->fileWriter->write(
-                    $effectiveGitlabCodequality,
-                    $report->json,
-                    'GitLab Code Quality report',
-                );
-                if ($report->skippedNonRelativePaths > 0) {
-                    $errorOutput->writeln(sprintf(
-                        '<comment>Warning: Skipped %d GitLab Code Quality finding(s) with non-repository-relative paths (check --workspace or --clover-root).</comment>',
-                        $report->skippedNonRelativePaths,
-                    ));
-                }
-            } catch (Throwable $e) {
-                $errorOutput->writeln(sprintf('<error>%s</error>', $e->getMessage()));
-
-                return Command::FAILURE;
-            }
+        if (!$this->writeReportExports($qualityDiff, $effectiveNewFileCoverageThreshold, $effectiveGitlabCodequality, $effectiveSarif, $errorOutput)) {
+            return Command::FAILURE;
         }
 
         if ($gates->isMissingMixedBaseline($qualityDiff)) {
@@ -179,5 +169,59 @@ final readonly class CompareCommand
         }
 
         return Command::SUCCESS;
+    }
+
+    private function writeReportExports(
+        QualityDiff $qualityDiff,
+        float $newFileCoverageThreshold,
+        ?string $gitlabCodequality,
+        ?string $sarif,
+        OutputInterface $errorOutput,
+    ): bool {
+        try {
+            if ($gitlabCodequality !== null) {
+                $this->writeFindingReport(
+                    $gitlabCodequality,
+                    $this->gitLabCodeQualityFormatter->format($qualityDiff, $newFileCoverageThreshold),
+                    'GitLab Code Quality report',
+                    'GitLab Code Quality',
+                    $errorOutput,
+                );
+            }
+
+            if ($sarif !== null) {
+                $this->writeFindingReport(
+                    $sarif,
+                    $this->sarifFormatter->format($qualityDiff, $newFileCoverageThreshold),
+                    'SARIF report',
+                    'SARIF',
+                    $errorOutput,
+                );
+            }
+        } catch (Throwable $e) {
+            $errorOutput->writeln(sprintf('<error>%s</error>', $e->getMessage()));
+
+            return false;
+        }
+
+        return true;
+    }
+
+    private function writeFindingReport(
+        string $path,
+        CodeQualityReport $report,
+        string $reportLabel,
+        string $findingLabel,
+        OutputInterface $errorOutput,
+    ): void {
+        $this->fileWriter->write($path, $report->json, $reportLabel);
+
+        if ($report->skippedNonRelativePaths > 0) {
+            $errorOutput->writeln(sprintf(
+                '<comment>Warning: Skipped %d %s finding(s) with non-repository-relative paths (check --workspace or --clover-root).</comment>',
+                $report->skippedNonRelativePaths,
+                $findingLabel,
+            ));
+        }
     }
 }

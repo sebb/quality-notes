@@ -210,26 +210,29 @@ final class CiCommandTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{bool, bool, bool, bool, string}>
+     * @return iterable<string, array{bool, bool, bool, bool, bool, string}>
      */
     public static function recordModeReportingFlagCases(): iterable
     {
-        yield 'gitlab-codequality' => [true, false, false, false, '--gitlab-codequality cannot be used with --mode=record.'];
-        yield 'markdown-out' => [false, true, false, false, '--markdown-out cannot be used with --mode=record.'];
-        yield 'comment' => [false, false, true, false, '--comment cannot be used with --mode=record.'];
-        yield 'github-annotations' => [false, false, false, true, '--github-annotations cannot be used with --mode=record.'];
+        yield 'gitlab-codequality' => [true, false, false, false, false, '--gitlab-codequality cannot be used with --mode=record.'];
+        yield 'sarif' => [false, true, false, false, false, '--sarif cannot be used with --mode=record.'];
+        yield 'markdown-out' => [false, false, true, false, false, '--markdown-out cannot be used with --mode=record.'];
+        yield 'comment' => [false, false, false, true, false, '--comment cannot be used with --mode=record.'];
+        yield 'github-annotations' => [false, false, false, false, true, '--github-annotations cannot be used with --mode=record.'];
         yield 'all reporting flags' => [
             true,
             true,
             true,
             true,
-            '--gitlab-codequality, --markdown-out, --comment, --github-annotations cannot be used with --mode=record.',
+            true,
+            '--gitlab-codequality, --sarif, --markdown-out, --comment, --github-annotations cannot be used with --mode=record.',
         ];
     }
 
     #[DataProvider('recordModeReportingFlagCases')]
     public function testCiRejectsCompareOnlyReportingFlagsInRecordMode(
         bool $withGitlabCodequality,
+        bool $withSarif,
         bool $withMarkdownOut,
         bool $withComment,
         bool $withGithubAnnotations,
@@ -243,6 +246,7 @@ final class CiCommandTest extends TestCase
         file_put_contents($clover, $this->buildCloverXml(10, 10));
 
         $reportPath = $this->git->rootDir . '/record-mode-report.json';
+        $sarifPath = $this->git->rootDir . '/record-mode-report.sarif';
         $markdownPath = $this->git->rootDir . '/record-mode-report.md';
         $input = [
             '--clover' => $clover,
@@ -253,6 +257,9 @@ final class CiCommandTest extends TestCase
         ];
         if ($withGitlabCodequality) {
             $input['--gitlab-codequality'] = $reportPath;
+        }
+        if ($withSarif) {
+            $input['--sarif'] = $sarifPath;
         }
         if ($withMarkdownOut) {
             $input['--markdown-out'] = $markdownPath;
@@ -271,6 +278,7 @@ final class CiCommandTest extends TestCase
         self::assertSame(Command::FAILURE, $exitCode);
         self::assertStringContainsString($expectedError, $ciTester->getErrorOutput());
         self::assertFileDoesNotExist($reportPath);
+        self::assertFileDoesNotExist($sarifPath);
         self::assertFileDoesNotExist($markdownPath);
         self::assertNull($storage->readNote('HEAD'));
     }
@@ -332,6 +340,7 @@ final class CiCommandTest extends TestCase
             'source' => [$this->git->repoDir . '/Sample.php'],
             'baseBranch' => 'main',
             'gitlabCodequality' => $this->git->rootDir . '/ci-artifacts/gl.json',
+            'sarif' => $this->git->rootDir . '/ci-artifacts/quality.sarif',
             'markdownOut' => $this->git->rootDir . '/ci-artifacts/report.md',
             'gates' => [
                 'maxDrop' => 0,
@@ -350,8 +359,9 @@ final class CiCommandTest extends TestCase
             '--push' => true,
         ], ['capture_stderr_separately' => true]);
         self::assertSame(Command::SUCCESS, $recordExit);
-        self::assertStringContainsString('Ignoring configured report output(s) (markdownOut, gitlabCodequality) in --mode=record.', $ciTester->getErrorOutput());
+        self::assertStringContainsString('Ignoring configured report output(s) (markdownOut, gitlabCodequality, sarif) in --mode=record.', $ciTester->getErrorOutput());
         self::assertFileDoesNotExist($this->git->rootDir . '/ci-artifacts/gl.json');
+        self::assertFileDoesNotExist($this->git->rootDir . '/ci-artifacts/quality.sarif');
         self::assertFileDoesNotExist($this->git->rootDir . '/ci-artifacts/report.md');
 
         $this->git->runGit(['checkout', '-b', 'feat/ci-config']);
@@ -366,6 +376,7 @@ final class CiCommandTest extends TestCase
         ], ['capture_stderr_separately' => true]);
         self::assertSame(Command::FAILURE, $failExit);
         self::assertFileExists($this->git->rootDir . '/ci-artifacts/gl.json');
+        self::assertFileExists($this->git->rootDir . '/ci-artifacts/quality.sarif');
         self::assertFileExists($this->git->rootDir . '/ci-artifacts/report.md');
 
         // CLI --max-drop overrides config
@@ -1332,5 +1343,87 @@ SH;
         self::assertStringContainsString('::warning::Skipped 1 GitHub Actions annotation(s) with non-repository-relative paths (check --workspace or --clover-root).', $stderr);
         self::assertStringContainsString('::warning::Failed to append quality report to step summary', $stderr);
         self::assertStringContainsString('100%25dir%0Aline2', $stderr);
+    }
+
+    public function testCiWritesSarifBeforeQualityGateFailureAndEmitsSkippedWarningBeforeGitHubAnnotations(): void
+    {
+        mkdir($this->git->repoDir . '/src', 0777, true);
+        $sourceFile = $this->git->repoDir . '/src/Sample.php';
+        file_put_contents($sourceFile, "<?php\nnamespace App;\nfinal class Sample {}\n");
+        $this->git->runGit(['add', 'src/Sample.php']);
+        $this->git->runGit(['commit', '-m', 'Add Sample']);
+        $this->git->runGit(['push', '-u', 'origin', 'main']);
+
+        $baseClover = $this->git->repoDir . '/coverage.xml';
+        file_put_contents($baseClover, $this->buildCloverXml(20, 18));
+
+        $storage = TestContainerFactory::createStorage($this->git->repoDir);
+        self::assertSame(Command::SUCCESS, TestContainerFactory::createCommandTester('record', $storage)->execute([
+            '--clover' => $baseClover,
+            '--source' => [$sourceFile],
+            '--workspace' => $this->git->repoDir,
+        ]));
+
+        $this->git->runGit(['checkout', '-b', 'feat/sarif-github']);
+        $headClover = $this->git->repoDir . '/head-clover.xml';
+        file_put_contents($headClover, <<<XML
+        <?xml version="1.0" encoding="UTF-8"?>
+        <coverage generated="1700000000">
+          <project timestamp="1700000000">
+            <file name="{$sourceFile}">
+              <class name="App\\Sample" namespace="App">
+                <metrics statements="20" coveredstatements="0"/>
+              </class>
+              <line num="3" type="method" name="run" complexity="2" crap="2.5" count="0"/>
+              <metrics statements="20" coveredstatements="0"/>
+            </file>
+            <file name="/outside/Outside.php">
+              <class name="App\\Outside" namespace="App">
+                <metrics statements="10" coveredstatements="0"/>
+              </class>
+              <line num="5" type="method" name="run" complexity="6" crap="42.0" count="0"/>
+              <metrics statements="10" coveredstatements="0"/>
+            </file>
+            <metrics statements="30" coveredstatements="10"/>
+          </project>
+        </coverage>
+        XML);
+
+        $this->setEnv([
+            'GITHUB_ACTIONS' => 'true',
+            'GITHUB_BASE_REF' => 'main',
+            'GITHUB_EVENT_NAME' => 'pull_request',
+        ]);
+
+        $sarifPath = $this->git->rootDir . '/ci-out/quality-notes.sarif';
+        $ciTester = TestContainerFactory::createCommandTester('ci', $storage);
+        $exitCode = $ciTester->execute([
+            '--clover' => $headClover,
+            '--source' => [$sourceFile],
+            '--workspace' => $this->git->repoDir,
+            '--mode' => 'compare',
+            '--no-fetch' => true,
+            '--max-drop' => '0',
+            '--sarif' => $sarifPath,
+            '--github-annotations' => true,
+        ], ['capture_stderr_separately' => false]);
+
+        self::assertSame(Command::FAILURE, $exitCode);
+        self::assertFileExists($sarifPath);
+
+        /** @var array{version: string, runs: list<array{results: list<array{ruleId: string}>}>} $sarifDecoded */
+        $sarifDecoded = json_decode((string) file_get_contents($sarifPath), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame('2.1.0', $sarifDecoded['version']);
+        self::assertNotEmpty($sarifDecoded['runs'][0]['results']);
+
+        $combinedOutput = $ciTester->getDisplay();
+        $sarifWarningPos = strpos($combinedOutput, '::warning::Skipped 2 SARIF finding(s) with non-repository-relative paths');
+        $annotationWarningPos = strpos($combinedOutput, '::warning::Skipped 2 GitHub Actions annotation(s) with non-repository-relative paths');
+        $annotationPos = strpos($combinedOutput, '::warning file=src/Sample.php');
+        self::assertNotFalse($sarifWarningPos);
+        self::assertNotFalse($annotationWarningPos);
+        self::assertNotFalse($annotationPos);
+        self::assertLessThan($annotationWarningPos, $sarifWarningPos);
+        self::assertLessThan($annotationPos, $sarifWarningPos);
     }
 }
