@@ -19,6 +19,7 @@ use Sebb\QualityNotes\Git\BaselineResolutionStrategy;
 use Sebb\QualityNotes\Git\GitNotesStorage;
 use Sebb\QualityNotes\Git\GitNotesStorageFactoryInterface;
 use Sebb\QualityNotes\Git\GitRemoteAuth;
+use Sebb\QualityNotes\Report\CodeQualityReport;
 use Sebb\QualityNotes\Report\ConsoleFormatter;
 use Sebb\QualityNotes\Report\GitHubAnnotationsFormatter;
 use Sebb\QualityNotes\Report\GitLabCodeQualityFormatter;
@@ -256,25 +257,30 @@ final readonly class CiCommand
         );
 
         if ($gitlabCodequality !== null) {
-            $report = $this->gitLabCodeQualityFormatter->format($qualityDiff, $threshold);
-            $this->fileWriter->write(
+            $this->writeFindingReport(
                 $gitlabCodequality,
-                $report->json,
+                $this->gitLabCodeQualityFormatter->format($qualityDiff, $threshold),
                 'GitLab Code Quality report',
+                'GitLab Code Quality',
+                $context->provider,
+                $errorOutput,
             );
-            if ($report->skippedNonRelativePaths > 0) {
-                $errorOutput->writeln(sprintf(
-                    '<comment>Warning: Skipped %d GitLab Code Quality finding(s) with non-repository-relative paths (check --workspace or --clover-root).</comment>',
-                    $report->skippedNonRelativePaths,
-                ));
-            }
         }
 
         if ($gates->isMissingMixedBaseline($qualityDiff)) {
             $this->writeWarning($errorOutput, $context->provider, 'Skipping --max-mixed-types-increase because the baseline quality note predates mixed-type tracking.');
         }
 
-        $this->writeSarifReport($qualityDiff, $threshold, $sarif, $context->provider, $errorOutput);
+        if ($sarif !== null) {
+            $this->writeFindingReport(
+                $sarif,
+                $this->sarifFormatter->format($qualityDiff, $threshold),
+                'SARIF report',
+                'SARIF',
+                $context->provider,
+                $errorOutput,
+            );
+        }
         $this->writeGitHubAnnotations($qualityDiff, $threshold, $githubAnnotations, $context->provider, $output, $errorOutput);
 
         $gateFailure = $gates->evaluate($qualityDiff);
@@ -392,25 +398,25 @@ final readonly class CiCommand
         }
     }
 
-    private function writeSarifReport(
-        QualityDiff $qualityDiff,
-        float $threshold,
-        ?string $sarif,
+    private function writeFindingReport(
+        string $path,
+        CodeQualityReport $report,
+        string $reportLabel,
+        string $findingLabel,
         CiProvider $provider,
         OutputInterface $errorOutput,
     ): void {
-        if ($sarif === null) {
-            return;
-        }
-
-        $report = $this->sarifFormatter->format($qualityDiff, $threshold);
-        $this->fileWriter->write($sarif, $report->json, 'SARIF report');
+        $this->fileWriter->write($path, $report->json, $reportLabel);
 
         if ($report->skippedNonRelativePaths > 0) {
             $this->writeWarning(
                 $errorOutput,
                 $provider,
-                sprintf('Skipped %d SARIF finding(s) with non-repository-relative paths (check --workspace or --clover-root).', $report->skippedNonRelativePaths),
+                sprintf(
+                    'Skipped %d %s finding(s) with non-repository-relative paths (check --workspace or --clover-root).',
+                    $report->skippedNonRelativePaths,
+                    $findingLabel,
+                ),
             );
         }
     }

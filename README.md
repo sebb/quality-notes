@@ -142,12 +142,12 @@ In the default `auto` mode, the action:
 
 > **Note on `annotations`:** `Critical`/`Blocker` findings emit `::error` based on finding severity (and do not fail the job unless a matching quality gate is configured), while all other findings emit `::warning`. When a baseline note exists, hotspot annotations are scoped to changed files/classes, prioritized by severity (diff regressions before hotspots), and capped at `10` per level with a `::notice` summary when truncated. On non-GitHub providers (such as GitLab CI), `--github-annotations` / `annotations: true` is skipped with a warning.
 
-> **Note on `sarif` (GitHub Code Scanning):** The action writes the SARIF file without invoking `github/codeql-action/upload-sarif` itself. To upload alerts to GitHub Code Scanning (free for public repositories; requires GitHub Advanced Security / Code Security for private repositories), grant `security-events: write` and add a follow-up step:
+> **Note on `sarif` (GitHub Code Scanning):** Unlike `annotations` (diff-scoped and capped at `10` per level), `--sarif` exports all findings produced by the collector (including pre-existing hotspots in unchanged files, matching `--gitlab-codequality`) so GitHub Code Scanning can track baselines via `partialFingerprints` — note that first uploads on large legacy repositories may surface pre-existing alerts, and GitHub rejects SARIF uploads exceeding 25,000 results or 10 MB gzip. The action writes the SARIF file without invoking `github/codeql-action/upload-sarif` itself. To upload alerts to GitHub Code Scanning (free for public repositories; requires GitHub Advanced Security / Code Security for private repositories), grant `security-events: write` and add a follow-up step:
 >
 > ```yaml
 >       - name: Track and compare quality
 >         id: quality
->         uses: sebb/quality-notes@v0.5.0
+>         uses: sebb/quality-notes@main
 >         with:
 >           clover-file: coverage.xml
 >           source: src

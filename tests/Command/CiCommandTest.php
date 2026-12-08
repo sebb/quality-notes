@@ -1406,7 +1406,7 @@ SH;
             '--max-drop' => '0',
             '--sarif' => $sarifPath,
             '--github-annotations' => true,
-        ], ['capture_stderr_separately' => true]);
+        ], ['capture_stderr_separately' => false]);
 
         self::assertSame(Command::FAILURE, $exitCode);
         self::assertFileExists($sarifPath);
@@ -1416,10 +1416,14 @@ SH;
         self::assertSame('2.1.0', $sarifDecoded['version']);
         self::assertNotEmpty($sarifDecoded['runs'][0]['results']);
 
-        $stderr = $ciTester->getErrorOutput();
-        $stdout = $ciTester->getDisplay();
-        $sarifWarningPos = strpos($stderr, '::warning::Skipped 2 SARIF finding(s) with non-repository-relative paths');
+        $combinedOutput = $ciTester->getDisplay();
+        $sarifWarningPos = strpos($combinedOutput, '::warning::Skipped 2 SARIF finding(s) with non-repository-relative paths');
+        $annotationWarningPos = strpos($combinedOutput, '::warning::Skipped 2 GitHub Actions annotation(s) with non-repository-relative paths');
+        $annotationPos = strpos($combinedOutput, '::warning file=src/Sample.php');
         self::assertNotFalse($sarifWarningPos);
-        self::assertStringContainsString('::warning file=src/Sample.php', $stdout);
+        self::assertNotFalse($annotationWarningPos);
+        self::assertNotFalse($annotationPos);
+        self::assertLessThan($annotationWarningPos, $sarifWarningPos);
+        self::assertLessThan($annotationPos, $sarifWarningPos);
     }
 }
