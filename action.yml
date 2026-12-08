@@ -95,10 +95,19 @@ inputs:
     description: 'Emit GitHub Actions inline diff annotations (::warning / ::error) for quality findings ("true" or "false"; compare/auto mode only, cannot be combined with mode: record)'
     required: false
     default: 'false'
+  sarif:
+    description: 'Write a SARIF 2.1.0 report to this file path (compare/auto mode only, cannot be combined with mode: record)'
+    required: false
+    default: ''
   github-token:
     description: 'GitHub token used to post or update pull request comments'
     required: false
     default: ${{ github.token }}
+
+outputs:
+  sarif:
+    description: 'Path to the written SARIF 2.1.0 report file, if generated'
+    value: ${{ steps.quality-notes.outputs.sarif }}
 
 runs:
   using: 'composite'
@@ -116,6 +125,7 @@ runs:
         fi
 
     - name: Run quality-notes CI
+      id: quality-notes
       shell: bash
       env:
         MODE: ${{ inputs.mode }}
@@ -130,6 +140,7 @@ runs:
         PUSH_NOTES: ${{ inputs.push }}
         PR_COMMENT: ${{ inputs.pr-comment }}
         GITHUB_ANNOTATIONS: ${{ inputs.annotations }}
+        SARIF_FILE: ${{ inputs.sarif }}
         FAIL_UNDER: ${{ inputs.fail-under }}
         MAX_DROP: ${{ inputs.max-drop }}
         MAX_COGNITIVE_COMPLEXITY: ${{ inputs.max-cognitive-complexity }}
@@ -203,6 +214,10 @@ runs:
           ARGS+=(--github-annotations)
         fi
 
+        if [ -n "$SARIF_FILE" ]; then
+          ARGS+=(--sarif="$SARIF_FILE")
+        fi
+
         if [ -n "$FAIL_UNDER" ]; then
           ARGS+=(--fail-under="$FAIL_UNDER")
         fi
@@ -243,4 +258,13 @@ runs:
           ARGS+=(--new-file-coverage-threshold="$NEW_FILE_COVERAGE_THRESHOLD")
         fi
 
+        set +e
         "$GITHUB_ACTION_PATH/bin/quality-notes" ci "${ARGS[@]}"
+        EXIT_CODE=$?
+        set -e
+
+        if [ "$MODE" != "record" ] && [ -n "$SARIF_FILE" ] && [ -f "$SARIF_FILE" ] && [ -n "${GITHUB_OUTPUT:-}" ]; then
+          printf 'sarif=%s\n' "$SARIF_FILE" >> "$GITHUB_OUTPUT"
+        fi
+
+        exit "$EXIT_CODE"

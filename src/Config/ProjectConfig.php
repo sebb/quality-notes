@@ -25,6 +25,7 @@ final readonly class ProjectConfig
         public ?string $baseBranch = null,
         public ?BaselineResolutionStrategy $strategy = null,
         public ?string $gitlabCodequality = null,
+        public ?string $sarif = null,
         public ?string $markdownOut = null,
         public QualityGates $gates = new QualityGates(),
         public ?string $baseDirectory = null,
@@ -95,6 +96,11 @@ final readonly class ProjectConfig
     public function resolveGitlabCodequality(?string $cliPath): ?string
     {
         return $cliPath ?? $this->resolveRelativeToBase($this->gitlabCodequality);
+    }
+
+    public function resolveSarif(?string $cliPath): ?string
+    {
+        return $cliPath ?? $this->resolveRelativeToBase($this->sarif);
     }
 
     public function resolveMarkdownOut(?string $cliPath): ?string

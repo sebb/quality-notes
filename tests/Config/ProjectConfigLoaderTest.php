@@ -39,7 +39,9 @@ final class ProjectConfigLoaderTest extends TestCase
         self::assertNull($config->baseBranch);
         self::assertNull($config->strategy);
         self::assertNull($config->gitlabCodequality);
+        self::assertNull($config->sarif);
         self::assertNull($config->markdownOut);
+        self::assertNull($config->resolveSarif(null));
         self::assertNull($config->baseDirectory);
         self::assertNull($config->resolveClover(null));
         self::assertSame('coverage.xml', $config->resolveBackfillClover(null));
@@ -63,6 +65,7 @@ final class ProjectConfigLoaderTest extends TestCase
             'baseBranch' => 'develop',
             'strategy' => 'direct',
             'gitlabCodequality' => 'build/gl-cq.json',
+            'sarif' => 'build/quality-notes.sarif',
             'markdownOut' => 'build/report.md',
             'gates' => [
                 'failUnder' => 85,
@@ -102,6 +105,8 @@ final class ProjectConfigLoaderTest extends TestCase
         self::assertSame(BaselineResolutionStrategy::MergeBase, $config->resolveStrategy(BaselineResolutionStrategy::MergeBase));
         self::assertSame($realBase . '/build/gl-cq.json', $config->resolveGitlabCodequality(null));
         self::assertSame('/tmp/gl.json', $config->resolveGitlabCodequality('/tmp/gl.json'));
+        self::assertSame($realBase . '/build/quality-notes.sarif', $config->resolveSarif(null));
+        self::assertSame('/tmp/quality.sarif', $config->resolveSarif('/tmp/quality.sarif'));
         self::assertSame($realBase . '/build/report.md', $config->resolveMarkdownOut(null));
         self::assertSame('/tmp/report.md', $config->resolveMarkdownOut('/tmp/report.md'));
 
@@ -248,6 +253,8 @@ final class ProjectConfigLoaderTest extends TestCase
         yield 'numeric key' => ['{"1": "src"}', 'Unknown key "1" in configuration'];
         yield 'empty array gates' => ['{"gates": []}', 'Configuration key "gates" in'];
         yield 'non-string ref' => ['{"ref": 123}', 'Configuration key "ref"'];
+        yield 'empty sarif string' => ['{"sarif": ""}', 'Configuration key "sarif"'];
+        yield 'non-string sarif' => ['{"sarif": 123}', 'Configuration key "sarif"'];
         yield 'empty source array' => ['{"source": []}', 'non-empty array of strings'];
         yield 'non-list source' => ['{"source": {"a": "src"}}', 'non-empty array of strings'];
         yield 'empty source entry' => ['{"source": [""]}', 'must contain only non-empty strings'];

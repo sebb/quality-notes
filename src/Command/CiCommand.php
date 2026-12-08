@@ -24,6 +24,7 @@ use Sebb\QualityNotes\Report\GitHubAnnotationsFormatter;
 use Sebb\QualityNotes\Report\GitLabCodeQualityFormatter;
 use Sebb\QualityNotes\Report\MarkdownFormatter;
 use Sebb\QualityNotes\Report\ReportFileWriter;
+use Sebb\QualityNotes\Report\SarifFormatter;
 use Sebb\QualityNotes\Snapshot\QualitySnapshot;
 use Sebb\QualityNotes\Snapshot\SnapshotAssembler;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -54,6 +55,7 @@ final readonly class CiCommand
         #[AutowireLocator('quality_notes.comment_publisher', indexAttribute: 'key')]
         private ServiceProviderInterface $commentPublishers,
         private GitLabCodeQualityFormatter $gitLabCodeQualityFormatter,
+        private SarifFormatter $sarifFormatter,
         private GitHubAnnotationsFormatter $gitHubAnnotationsFormatter,
         private ReportFileWriter $fileWriter,
         private ProjectConfigLoader $configLoader,
@@ -97,6 +99,8 @@ final readonly class CiCommand
         ?string $markdownOut = null,
         #[Option(description: 'Write a GitLab Code Quality (CodeClimate JSON) report to a file (cannot be used with --mode=record)')]
         ?string $gitlabCodequality = null,
+        #[Option(description: 'Write a SARIF 2.1.0 report to a file (cannot be used with --mode=record)')]
+        ?string $sarif = null,
         #[Option(description: 'Emit GitHub Actions workflow command annotations (::warning / ::error) for quality findings (cannot be used with --mode=record)')]
         bool $githubAnnotations = false,
         #[Option(description: 'Fail (exit code 1) if overall project coverage percentage is below this threshold')]
@@ -126,7 +130,7 @@ final readonly class CiCommand
         $storage = $this->storageFactory->create($effectiveWorkspace);
 
         try {
-            $this->assertNoCompareOnlyReportingFlagsInRecordMode($shouldCompare, $gitlabCodequality, $markdownOut, $comment, $githubAnnotations);
+            $this->assertNoCompareOnlyReportingFlagsInRecordMode($shouldCompare, $gitlabCodequality, $sarif, $markdownOut, $comment, $githubAnnotations);
             $projectConfig = $this->configLoader->loadForStorage($config, $storage, $effectiveWorkspace);
             $effectiveClover = $projectConfig->resolveClover($clover);
             $effectiveCloverRoot = $projectConfig->resolveCloverRoot($cloverRoot);
@@ -137,6 +141,7 @@ final readonly class CiCommand
             $effectiveRef = $projectConfig->resolveRef($ref);
             $effectiveMarkdownOut = $projectConfig->resolveMarkdownOut($markdownOut);
             $effectiveGitlabCodequality = $projectConfig->resolveGitlabCodequality($gitlabCodequality);
+            $effectiveSarif = $projectConfig->resolveSarif($sarif);
             $gates = $projectConfig->resolveGates(
                 failUnder: $failUnder,
                 maxDrop: $maxDrop,
@@ -162,7 +167,7 @@ final readonly class CiCommand
         $context = $this->contextResolver->resolve($provider, $effectiveBaseBranch, remote: $effectiveRemote);
         $shouldRecord = $mode === CiMode::Record || ($mode === CiMode::Auto && $context->isDefaultBranchPush);
         $remoteAuth = $context->buildGitRemoteAuth($storage->getRemoteUrl($effectiveRemote));
-        $this->warnIgnoredRecordOutputs($shouldCompare, $effectiveMarkdownOut, $effectiveGitlabCodequality, $context->provider, $errorOutput);
+        $this->warnIgnoredRecordOutputs($shouldCompare, $effectiveMarkdownOut, $effectiveGitlabCodequality, $effectiveSarif, $context->provider, $errorOutput);
 
         try {
             if ($shouldCompare) {
@@ -179,6 +184,7 @@ final readonly class CiCommand
                     $comment,
                     $effectiveMarkdownOut,
                     $effectiveGitlabCodequality,
+                    $effectiveSarif,
                     $githubAnnotations,
                     $output,
                     $errorOutput,
@@ -224,6 +230,7 @@ final readonly class CiCommand
         bool $comment,
         ?string $markdownOut,
         ?string $gitlabCodequality,
+        ?string $sarif,
         bool $githubAnnotations,
         OutputInterface $output,
         OutputInterface $errorOutput,
@@ -267,6 +274,7 @@ final readonly class CiCommand
             $this->writeWarning($errorOutput, $context->provider, 'Skipping --max-mixed-types-increase because the baseline quality note predates mixed-type tracking.');
         }
 
+        $this->writeSarifReport($qualityDiff, $threshold, $sarif, $context->provider, $errorOutput);
         $this->writeGitHubAnnotations($qualityDiff, $threshold, $githubAnnotations, $context->provider, $output, $errorOutput);
 
         $gateFailure = $gates->evaluate($qualityDiff);
@@ -384,6 +392,29 @@ final readonly class CiCommand
         }
     }
 
+    private function writeSarifReport(
+        QualityDiff $qualityDiff,
+        float $threshold,
+        ?string $sarif,
+        CiProvider $provider,
+        OutputInterface $errorOutput,
+    ): void {
+        if ($sarif === null) {
+            return;
+        }
+
+        $report = $this->sarifFormatter->format($qualityDiff, $threshold);
+        $this->fileWriter->write($sarif, $report->json, 'SARIF report');
+
+        if ($report->skippedNonRelativePaths > 0) {
+            $this->writeWarning(
+                $errorOutput,
+                $provider,
+                sprintf('Skipped %d SARIF finding(s) with non-repository-relative paths (check --workspace or --clover-root).', $report->skippedNonRelativePaths),
+            );
+        }
+    }
+
     private function writeGitHubAnnotations(
         QualityDiff $qualityDiff,
         float $threshold,
@@ -423,6 +454,7 @@ final readonly class CiCommand
     private function assertNoCompareOnlyReportingFlagsInRecordMode(
         bool $shouldCompare,
         ?string $gitlabCodequality,
+        ?string $sarif,
         ?string $markdownOut,
         bool $comment,
         bool $githubAnnotations,
@@ -433,6 +465,7 @@ final readonly class CiCommand
 
         $disallowed = array_values(array_filter([
             $gitlabCodequality !== null ? '--gitlab-codequality' : null,
+            $sarif !== null ? '--sarif' : null,
             $markdownOut !== null ? '--markdown-out' : null,
             $comment ? '--comment' : null,
             $githubAnnotations ? '--github-annotations' : null,
@@ -447,6 +480,7 @@ final readonly class CiCommand
         bool $shouldCompare,
         ?string $markdownOut,
         ?string $gitlabCodequality,
+        ?string $sarif,
         CiProvider $provider,
         OutputInterface $errorOutput,
     ): void {
@@ -457,6 +491,7 @@ final readonly class CiCommand
         $ignored = array_values(array_filter([
             $markdownOut !== null ? 'markdownOut' : null,
             $gitlabCodequality !== null ? 'gitlabCodequality' : null,
+            $sarif !== null ? 'sarif' : null,
         ]));
 
         if ($ignored !== []) {

@@ -16,7 +16,7 @@ Because Git stores notes outside `refs/heads/*` and `refs/tags/*`, normal `git c
 ### Metric Definitions
 
 - **Cognitive & Cyclomatic Complexity**: Scored per named method and function (including anonymous-class methods and nested named functions without double-counting inside enclosing bodies). Closures and arrow functions contribute to their enclosing method's complexity (with `+1` cognitive nesting per SonarSource rules) and are not counted as separate methods. Cognitive complexity follows SonarSource rules (`match` is scored like `switch`, direct recursion only, and braced `else { if }` increases nesting whereas `elseif` / unbraced `else if` does not).
-- **Explicit Type Coverage**: Measures explicit native PHP type declarations across parameters, return types (excluding `__construct`, `__destruct`, and `__clone`), properties (including promoted properties), and class constants — including closure and arrow-function parameters and return types. Files or projects with `0` declarations report `100.00%` (consistent with `0`-statement coverage). Explicit `mixed` declarations remain counted inside `typed` so `--min-type-coverage` and `--max-type-coverage-drop` stay backward-compatible and do not react to `mixed` changes; instead, `mixed` counts are tracked separately, enforced via `--max-mixed-types` / `--max-mixed-types-increase`, and surfaced as `quality-notes/mixed-type-increase` findings in GitLab Code Quality reports and GitHub Actions annotations.
+- **Explicit Type Coverage**: Measures explicit native PHP type declarations across parameters, return types (excluding `__construct`, `__destruct`, and `__clone`), properties (including promoted properties), and class constants — including closure and arrow-function parameters and return types. Files or projects with `0` declarations report `100.00%` (consistent with `0`-statement coverage). Explicit `mixed` declarations remain counted inside `typed` so `--min-type-coverage` and `--max-type-coverage-drop` stay backward-compatible and do not react to `mixed` changes; instead, `mixed` counts are tracked separately, enforced via `--max-mixed-types` / `--max-mixed-types-increase`, and surfaced as `quality-notes/mixed-type-increase` findings in GitLab Code Quality reports, SARIF 2.1.0 reports, and GitHub Actions annotations.
 - **CRAP Index**: Extracted from PHPUnit Clover XML `<line type="method" crap="...">` attributes when present (`crap_hotspots` counts methods strictly above `30`).
 
 ## Requirements
@@ -102,7 +102,7 @@ jobs:
 ```
 
 In the default `auto` mode, the action:
-- Runs `compare` on every push and pull request (posting a Markdown report to the GitHub Actions Job Summary, optionally posting or updating a sticky PR comment when `pr-comment: true` or emitting inline diff annotations when `annotations: true`, and printing the console report).
+- Runs `compare` on every push and pull request (posting a Markdown report to the GitHub Actions Job Summary, optionally posting or updating a sticky PR comment when `pr-comment: true`, emitting inline diff annotations when `annotations: true`, or writing a SARIF 2.1.0 report when `sarif` is set, and printing the console report).
 - Runs `record --push` when pushing to `base-branch`.
 
 ### Action Inputs
@@ -131,9 +131,34 @@ In the default `auto` mode, the action:
 | `push` | `true` | Push recorded notes back to the remote (`true` or `false`) |
 | `pr-comment` | `false` | Post or update a sticky quality report comment on pull requests (`true` or `false`; `compare`/`auto` mode only, cannot be combined with `mode: record`) |
 | `annotations` | `false` | Emit GitHub Actions inline diff annotations (`::warning` / `::error`) for quality findings (`true` or `false`; `compare`/`auto` mode only, cannot be combined with `mode: record`) |
+| `sarif` | `''` | Write a SARIF 2.1.0 report to this file path (`compare`/`auto` mode only, cannot be combined with `mode: record`) |
 | `github-token` | `${{ github.token }}` | GitHub token used to post or update pull request comments |
 
+### Action Outputs
+
+| Output | Description |
+| :--- | :--- |
+| `sarif` | Path to the written SARIF 2.1.0 report file, if generated |
+
 > **Note on `annotations`:** `Critical`/`Blocker` findings emit `::error` based on finding severity (and do not fail the job unless a matching quality gate is configured), while all other findings emit `::warning`. When a baseline note exists, hotspot annotations are scoped to changed files/classes, prioritized by severity (diff regressions before hotspots), and capped at `10` per level with a `::notice` summary when truncated. On non-GitHub providers (such as GitLab CI), `--github-annotations` / `annotations: true` is skipped with a warning.
+
+> **Note on `sarif` (GitHub Code Scanning):** The action writes the SARIF file without invoking `github/codeql-action/upload-sarif` itself. To upload alerts to GitHub Code Scanning (free for public repositories; requires GitHub Advanced Security / Code Security for private repositories), grant `security-events: write` and add a follow-up step:
+>
+> ```yaml
+>       - name: Track and compare quality
+>         id: quality
+>         uses: sebb/quality-notes@v0.5.0
+>         with:
+>           clover-file: coverage.xml
+>           source: src
+>           sarif: quality-notes.sarif
+>
+>       - name: Upload SARIF to GitHub Code Scanning
+>         if: always() && steps.quality.outputs.sarif != ''
+>         uses: github/codeql-action/upload-sarif@v3
+>         with:
+>           sarif_file: ${{ steps.quality.outputs.sarif }}
+> ```
 
 ## Configuration File (`quality-notes.json`)
 
@@ -142,7 +167,7 @@ Place an optional `quality-notes.json` file at your Git repository root (or pass
 Discovery & path resolution:
 - When `--config` is omitted, all commands auto-discover `quality-notes.json` at the Git repository root (falling back to `--workspace` / current working directory outside a Git repo).
 - When a relative `--config=PATH` is passed, the current working directory is checked first, then the repository root.
-- Relative `clover`, `source`, `gitlabCodequality`, and `markdownOut` paths resolve against the directory containing the configuration file (`backfill` keeps `clover` worktree-relative, and `cloverRoot` is a raw path prefix stripped from Clover `<file name="...">` paths).
+- Relative `clover`, `source`, `gitlabCodequality`, `sarif`, and `markdownOut` paths resolve against the directory containing the configuration file (`backfill` keeps `clover` worktree-relative, and `cloverRoot` is a raw path prefix stripped from Clover `<file name="...">` paths).
 
 ```json
 {
@@ -154,6 +179,7 @@ Discovery & path resolution:
   "ref": "quality",
   "remote": "origin",
   "gitlabCodequality": "gl-code-quality-report.json",
+  "sarif": "quality-notes.sarif",
   "markdownOut": "quality-report.md",
   "gates": {
     "failUnder": 80,
@@ -224,6 +250,7 @@ Options:
 - `--max-crap=MAX` — Exit with code `1` if max CRAP index exceeds this threshold
 - `--new-file-coverage-threshold=PERCENT` — Highlight newly added files with coverage below this percentage (default: `0`, flags `0%` files)
 - `--gitlab-codequality=PATH` — Write a GitLab Code Quality (CodeClimate JSON) report to a file
+- `--sarif=PATH` — Write a SARIF 2.1.0 report to a file
 
 Example multi-metric Markdown output:
 
@@ -330,6 +357,7 @@ Options:
 - `--comment` — Post or update a sticky quality report comment on pull/merge requests (cannot be combined with `--mode=record`)
 - `--markdown-out=PATH` — Write the generated Markdown report to a file (cannot be combined with `--mode=record`)
 - `--gitlab-codequality=PATH` — Write a GitLab Code Quality (CodeClimate JSON) report to a file (cannot be combined with `--mode=record`)
+- `--sarif=PATH` — Write a SARIF 2.1.0 report to a file (cannot be combined with `--mode=record`)
 - `--github-annotations` — Emit GitHub Actions workflow command annotations (`::warning` / `::error`) for quality findings (cannot be combined with `--mode=record`; skipped with a warning on non-GitHub providers)
 - Quality gates: `--fail-under`, `--max-drop`, `--max-cognitive-complexity`, `--max-complexity-increase`, `--min-type-coverage`, `--max-type-coverage-drop`, `--max-mixed-types`, `--max-mixed-types-increase`, `--max-crap`, and `--new-file-coverage-threshold`
 

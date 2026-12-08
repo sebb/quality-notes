@@ -26,6 +26,7 @@ final readonly class ProjectConfigLoader
         'baseBranch',
         'strategy',
         'gitlabCodequality',
+        'sarif',
         'markdownOut',
         'gates',
     ];
@@ -84,6 +85,7 @@ final readonly class ProjectConfigLoader
             baseBranch: $this->parseNullableString($data['baseBranch'] ?? null, 'baseBranch', $configPath),
             strategy: $this->parseStrategy($data['strategy'] ?? null, $configPath),
             gitlabCodequality: $this->parseNullableString($data['gitlabCodequality'] ?? null, 'gitlabCodequality', $configPath),
+            sarif: $this->parseNullableString($data['sarif'] ?? null, 'sarif', $configPath),
             markdownOut: $this->parseNullableString($data['markdownOut'] ?? null, 'markdownOut', $configPath),
             gates: $gates,
             baseDirectory: dirname($realPath !== false ? $realPath : $configPath),

@@ -655,6 +655,7 @@ PHP);
         file_put_contents($headClover, $this->buildCloverXmlWithCrap(20, 10, 42.5));
 
         $reportPath = $this->git->rootDir . '/gl/gl-code-quality-report.json';
+        $sarifPath = $this->git->rootDir . '/sarif/quality-notes.sarif';
         $compareTester = TestContainerFactory::createCommandTester('compare', $storage);
         $exitCode = $compareTester->execute([
             '--clover' => $headClover,
@@ -664,15 +665,23 @@ PHP);
             '--no-fetch' => true,
             '--max-drop' => '0',
             '--gitlab-codequality' => $reportPath,
+            '--sarif' => $sarifPath,
         ], ['capture_stderr_separately' => true]);
 
         self::assertSame(Command::FAILURE, $exitCode);
         self::assertFileExists($reportPath);
+        self::assertFileExists($sarifPath);
 
         /** @var list<array{location: array{path: string}}> $decoded */
         $decoded = json_decode((string) file_get_contents($reportPath), true, 512, JSON_THROW_ON_ERROR);
         self::assertNotEmpty($decoded);
         self::assertSame('src/Worker.php', $decoded[0]['location']['path']);
+
+        /** @var array{version: string, runs: list<array{results: list<array{ruleId: string, locations: list<array{physicalLocation: array{artifactLocation: array{uri: string}}}>}>}>} $sarifDecoded */
+        $sarifDecoded = json_decode((string) file_get_contents($sarifPath), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame('2.1.0', $sarifDecoded['version']);
+        self::assertNotEmpty($sarifDecoded['runs'][0]['results']);
+        self::assertSame('src/Worker.php', $sarifDecoded['runs'][0]['results'][0]['locations'][0]['physicalLocation']['artifactLocation']['uri']);
 
         // Write failure returns Command::FAILURE cleanly
         $writeFailExit = $compareTester->execute([
@@ -684,6 +693,16 @@ PHP);
         ], ['capture_stderr_separately' => true]);
         self::assertSame(Command::FAILURE, $writeFailExit);
         self::assertStringContainsString('Failed to write GitLab Code Quality report', $compareTester->getErrorOutput());
+
+        $sarifWriteFailExit = $compareTester->execute([
+            '--clover' => $headClover,
+            '--base' => 'origin/main',
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+            '--sarif' => $this->git->rootDir,
+        ], ['capture_stderr_separately' => true]);
+        self::assertSame(Command::FAILURE, $sarifWriteFailExit);
+        self::assertStringContainsString('Failed to write SARIF report', $compareTester->getErrorOutput());
     }
 
     public function testCompareSkipsOutOfWorkspaceFilesInGitLabCodeQualityReport(): void
@@ -742,6 +761,7 @@ PHP);
         XML);
 
         $reportPath = $this->git->rootDir . '/outside-report.json';
+        $sarifPath = $this->git->rootDir . '/outside-report.sarif';
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
         $compareTester = TestContainerFactory::createCommandTester('compare', $storage);
         $exitCode = $compareTester->execute([
@@ -751,12 +771,15 @@ PHP);
             '--workspace' => $this->git->repoDir,
             '--no-fetch' => true,
             '--gitlab-codequality' => $reportPath,
+            '--sarif' => $sarifPath,
         ], ['capture_stderr_separately' => true]);
 
         self::assertSame(Command::SUCCESS, $exitCode);
         self::assertFileExists($reportPath);
+        self::assertFileExists($sarifPath);
         self::assertSame("[]\n", file_get_contents($reportPath));
         self::assertStringContainsString('Warning: Skipped 1 GitLab Code Quality finding(s) with non-repository-relative paths', $compareTester->getErrorOutput());
+        self::assertStringContainsString('Warning: Skipped 1 SARIF finding(s) with non-repository-relative paths', $compareTester->getErrorOutput());
     }
 
     public function testRecordAndCompareUseProjectConfigWithCliPrecedence(): void
@@ -779,6 +802,7 @@ PHP);
             'baseBranch' => 'main',
             'strategy' => 'merge-base',
             'gitlabCodequality' => 'build/gl-report.json',
+            'sarif' => 'build/quality.sarif',
             'gates' => [
                 'maxDrop' => 0,
             ],
@@ -806,6 +830,7 @@ PHP);
         self::assertSame(Command::FAILURE, $failExit);
         self::assertStringContainsString('exceeds the maximum allowed drop of 0.00%', $compareTester->getErrorOutput());
         self::assertFileExists($this->git->repoDir . '/build/gl-report.json');
+        self::assertFileExists($this->git->repoDir . '/build/quality.sarif');
 
         // CLI --max-drop overrides config gates.max-drop
         $passExit = $compareTester->execute([
