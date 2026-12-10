@@ -170,6 +170,10 @@ final readonly class CompareCommand
             $errorOutput->writeln('<comment>Warning: Skipping --max-mixed-types-increase because the baseline quality note predates mixed-type tracking.</comment>');
         }
 
+        if ($gates->isMissingDebtBaseline($qualityDiff)) {
+            $errorOutput->writeln('<comment>Warning: Skipping --max-debt-increase because no comparable baseline debt note was found.</comment>');
+        }
+
         $gateFailure = $gates->evaluate($qualityDiff);
 
         if ($gateFailure !== null) {

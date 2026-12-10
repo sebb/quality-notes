@@ -52,7 +52,6 @@ final class PhpStanBaselineParserTest extends TestCase
 
                     -
                         message: '#^Shared issue$#'
-                        count: 2
                         paths:
                             - ../../src/Alpha.php
                             - ../../src/Gamma.php
@@ -68,12 +67,12 @@ final class PhpStanBaselineParserTest extends TestCase
 
         $summary = $parser->parseFile($baselinePath, $this->tempDir);
 
-        // 2 (Alpha) + 1 (Beta) + 3 (global map) + 1 (global string) + 2*2 (paths: Alpha + Gamma) + 0 (Zero) = 11
-        self::assertSame(11, $summary->total);
+        // 2 (Alpha) + 1 (Beta) + 3 (global map) + 1 (global string) + 2*1 (paths: Alpha + Gamma) + 0 (Zero) = 9
+        self::assertSame(9, $summary->total);
         self::assertSame([
-            'src/Alpha.php' => 4,
+            'src/Alpha.php' => 3,
             'src/Beta.php' => 1,
-            'src/Gamma.php' => 2,
+            'src/Gamma.php' => 1,
         ], $summary->items);
     }
 
@@ -273,5 +272,53 @@ final class PhpStanBaselineParserTest extends TestCase
         ));
         $absSummary = $parser->parseFile($absFile, $this->tempDir);
         self::assertSame(['src/Abs.php' => 1], $absSummary->items);
+    }
+
+    public function testSupportsDiamondIncludesAndBomAndRejectsPathsWithCountOrMissingLoader(): void
+    {
+        $common = $this->tempDir . '/common.neon';
+        $b = $this->tempDir . '/b.neon';
+        $c = $this->tempDir . '/c.neon';
+        $root = $this->tempDir . '/root.neon';
+
+        file_put_contents($common, "\xEF\xBB\xBFparameters:\n    ignoreErrors:\n        - { message: '#^Common$#', count: 2, path: src/Common.php }\n");
+        file_put_contents($b, "includes:\n    - common.neon\nparameters:\n    ignoreErrors:\n        - { message: '#^B$#', path: src/B.php }\n");
+        file_put_contents($c, "includes:\n    - common.neon\nparameters:\n    ignoreErrors:\n        - { message: '#^C$#', path: src/C.php }\n");
+        file_put_contents($root, "includes:\n    - b.neon\n    - c.neon\n");
+
+        $parser = new PhpStanBaselineParser();
+
+        // Diamond include in parseFile() counts common.neon once (not circular, not double-counted)
+        $fileSummary = $parser->parseFile($root, $this->tempDir);
+        self::assertSame(4, $fileSummary->total);
+        self::assertSame(['src/B.php' => 1, 'src/C.php' => 1, 'src/Common.php' => 2], $fileSummary->items);
+
+        // Diamond include in parseContent() behaves identically (and strips UTF-8 BOM)
+        $contentMap = [
+            'root.neon' => (string) file_get_contents($root),
+            'b.neon' => (string) file_get_contents($b),
+            'c.neon' => (string) file_get_contents($c),
+            'common.neon' => (string) file_get_contents($common),
+        ];
+        $contentSummary = $parser->parseContent(
+            $contentMap['root.neon'],
+            'root.neon',
+            static fn (string $rel): ?string => $contentMap[$rel] ?? null,
+        );
+        self::assertSame(4, $contentSummary->total);
+        self::assertSame(['src/B.php' => 1, 'src/C.php' => 1, 'src/Common.php' => 2], $contentSummary->items);
+
+        // parseContent() with includes and no loader fails fast
+        try {
+            $parser->parseContent("includes:\n    - b.neon\n", 'root.neon');
+            self::fail('Expected InvalidArgumentException when includeLoader is null.');
+        } catch (InvalidArgumentException $e) {
+            self::assertStringContainsString('no include loader was provided', $e->getMessage());
+        }
+
+        // paths + count is rejected
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('cannot combine "paths" with "count"');
+        $parser->parseContent("parameters:\n    ignoreErrors:\n        - { message: '#x#', count: 2, paths: [src/A.php, src/B.php] }\n", 'phpstan-baseline.neon');
     }
 }

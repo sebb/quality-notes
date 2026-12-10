@@ -21,10 +21,11 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
 
     public function parseFile(string $filePath, ?string $workspaceRoot = null): ToolDebtSummary
     {
-        $visited = [];
+        $activeStack = [];
+        $loaded = [];
         $workspaceRoots = $this->resolveWorkspaceRoots($workspaceRoot);
 
-        return $this->parseFileRecursive($filePath, $workspaceRoots, $visited);
+        return $this->parseFileRecursive($filePath, $workspaceRoots, $activeStack, $loaded);
     }
 
     /**
@@ -35,69 +36,89 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
         string $baselineRelativePath,
         ?Closure $includeLoader = null,
     ): ToolDebtSummary {
-        $visited = [];
+        $activeStack = [];
+        $loaded = [];
         $normalizedBaselinePath = $this->normalizeRelativePath(str_replace('\\', '/', $baselineRelativePath));
 
-        return $this->parseContentRecursive($content, $normalizedBaselinePath, $includeLoader, $visited);
+        return $this->parseContentRecursive($content, $normalizedBaselinePath, $includeLoader, $activeStack, $loaded);
     }
 
     /**
      * @param list<string>        $workspaceRoots
-     * @param array<string, true> $visited
+     * @param array<string, true> $activeStack
+     * @param array<string, true> $loaded
      */
-    private function parseFileRecursive(string $filePath, array $workspaceRoots, array &$visited): ToolDebtSummary
-    {
+    private function parseFileRecursive(
+        string $filePath,
+        array $workspaceRoots,
+        array &$activeStack,
+        array &$loaded,
+    ): ToolDebtSummary {
         if (!is_file($filePath) || !is_readable($filePath)) {
             throw new InvalidArgumentException(sprintf('PHPStan baseline file "%s" does not exist or is not readable.', $filePath));
         }
 
         $canonicalPath = realpath($filePath) ?: $filePath;
-        if (isset($visited[$canonicalPath])) {
+        if (isset($activeStack[$canonicalPath])) {
             throw new InvalidArgumentException(sprintf('Circular include detected in PHPStan baseline "%s".', $filePath));
         }
-        $visited[$canonicalPath] = true;
 
-        $content = file_get_contents($filePath);
-        if ($content === false) {
-            throw new InvalidArgumentException(sprintf('Failed to read PHPStan baseline file "%s".', $filePath));
-        }
-
-        $decoded = $this->decodeNeon($content, $filePath);
-        if ($decoded === null) {
+        if (isset($loaded[$canonicalPath])) {
             return new ToolDebtSummary(total: 0, items: []);
         }
 
-        $basePath = $workspaceRoots !== [] ? $canonicalPath : $filePath;
-        $baseDir = $this->resolveDirectory($basePath);
-        $summary = $this->extractSummaryFromDecoded($decoded, $baseDir, $workspaceRoots, $filePath);
+        $activeStack[$canonicalPath] = true;
 
-        return $this->mergeFileIncludes($decoded, $baseDir, $workspaceRoots, $visited, $summary, $filePath);
+        try {
+            $content = file_get_contents($filePath);
+            if ($content === false) {
+                throw new InvalidArgumentException(sprintf('Failed to read PHPStan baseline file "%s".', $filePath));
+            }
+
+            $decoded = $this->decodeNeon($content, $filePath);
+            $loaded[$canonicalPath] = true;
+            if ($decoded === null) {
+                return new ToolDebtSummary(total: 0, items: []);
+            }
+
+            $basePath = $workspaceRoots !== [] ? $canonicalPath : $filePath;
+            $baseDir = $this->resolveDirectory($basePath);
+            $summary = $this->extractSummaryFromDecoded($decoded, $baseDir, $workspaceRoots, $filePath);
+
+            return $this->mergeFileIncludes($decoded, $baseDir, $workspaceRoots, $activeStack, $loaded, $summary, $filePath);
+        } finally {
+            unset($activeStack[$canonicalPath]);
+        }
     }
 
     /**
      * @param ?Closure(string): ?string $includeLoader
-     * @param array<string, true>       $visited
+     * @param array<string, true>       $activeStack
+     * @param array<string, true>       $loaded
      */
     private function parseContentRecursive(
         string $content,
         string $baselineRelativePath,
         ?Closure $includeLoader,
-        array &$visited,
+        array &$activeStack,
+        array &$loaded,
     ): ToolDebtSummary {
-        if (isset($visited[$baselineRelativePath])) {
-            throw new InvalidArgumentException(sprintf('Circular include detected in PHPStan baseline "%s".', $baselineRelativePath));
+        $activeStack[$baselineRelativePath] = true;
+
+        try {
+            $decoded = $this->decodeNeon($content, $baselineRelativePath);
+            $loaded[$baselineRelativePath] = true;
+            if ($decoded === null) {
+                return new ToolDebtSummary(total: 0, items: []);
+            }
+
+            $baseDir = $this->resolveDirectory($baselineRelativePath);
+            $summary = $this->extractSummaryFromDecoded($decoded, $baseDir, [], $baselineRelativePath);
+
+            return $this->mergeContentIncludes($decoded, $baseDir, $includeLoader, $activeStack, $loaded, $summary, $baselineRelativePath);
+        } finally {
+            unset($activeStack[$baselineRelativePath]);
         }
-        $visited[$baselineRelativePath] = true;
-
-        $decoded = $this->decodeNeon($content, $baselineRelativePath);
-        if ($decoded === null) {
-            return new ToolDebtSummary(total: 0, items: []);
-        }
-
-        $baseDir = $this->resolveDirectory($baselineRelativePath);
-        $summary = $this->extractSummaryFromDecoded($decoded, $baseDir, [], $baselineRelativePath);
-
-        return $this->mergeContentIncludes($decoded, $baseDir, $includeLoader, $visited, $summary, $baselineRelativePath);
     }
 
     /**
@@ -105,6 +126,10 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
      */
     private function decodeNeon(string $content, string $sourceLabel): ?array
     {
+        if (str_starts_with($content, "\xEF\xBB\xBF")) {
+            $content = substr($content, 3);
+        }
+
         try {
             $decoded = Neon::decode($content);
         } catch (NeonException $e) {
@@ -184,6 +209,15 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
             throw new InvalidArgumentException(sprintf('Invalid ignoreErrors entry in PHPStan baseline "%s".', $sourceLabel));
         }
 
+        if (
+            array_key_exists('paths', $entry)
+            && $entry['paths'] !== null
+            && array_key_exists('count', $entry)
+            && $entry['count'] !== null
+        ) {
+            throw new InvalidArgumentException(sprintf('PHPStan baseline "%s" cannot combine "paths" with "count" in an ignoreErrors entry.', $sourceLabel));
+        }
+
         $count = $this->parseEntryCount($entry, $sourceLabel);
         $paths = $this->parseEntryPaths($entry, $sourceLabel);
 
@@ -228,25 +262,51 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
     private function parseEntryPaths(array $entry, string $sourceLabel): array
     {
         $paths = [];
-
-        if (array_key_exists('path', $entry) && $entry['path'] !== null) {
-            if (!is_string($entry['path']) || trim($entry['path']) === '') {
-                throw new InvalidArgumentException(sprintf('Invalid ignoreErrors path in PHPStan baseline "%s".', $sourceLabel));
-            }
-            $paths[] = $entry['path'];
+        $singlePath = $this->parseSinglePath($entry, $sourceLabel);
+        if ($singlePath !== null) {
+            $paths[] = $singlePath;
         }
 
-        if (array_key_exists('paths', $entry) && $entry['paths'] !== null) {
-            if (!is_array($entry['paths'])) {
-                throw new InvalidArgumentException(sprintf('Invalid ignoreErrors paths list in PHPStan baseline "%s".', $sourceLabel));
-            }
+        return [...$paths, ...$this->parsePathsList($entry, $sourceLabel)];
+    }
 
-            foreach ($entry['paths'] as $path) {
-                if (!is_string($path) || trim($path) === '') {
-                    throw new InvalidArgumentException(sprintf('Invalid ignoreErrors paths entry in PHPStan baseline "%s".', $sourceLabel));
-                }
-                $paths[] = $path;
+    /**
+     * @param array<array-key, mixed> $entry
+     */
+    private function parseSinglePath(array $entry, string $sourceLabel): ?string
+    {
+        if (!array_key_exists('path', $entry) || $entry['path'] === null) {
+            return null;
+        }
+
+        if (!is_string($entry['path']) || trim($entry['path']) === '') {
+            throw new InvalidArgumentException(sprintf('Invalid ignoreErrors path in PHPStan baseline "%s".', $sourceLabel));
+        }
+
+        return $entry['path'];
+    }
+
+    /**
+     * @param array<array-key, mixed> $entry
+     *
+     * @return list<string>
+     */
+    private function parsePathsList(array $entry, string $sourceLabel): array
+    {
+        if (!array_key_exists('paths', $entry) || $entry['paths'] === null) {
+            return [];
+        }
+
+        if (!is_array($entry['paths'])) {
+            throw new InvalidArgumentException(sprintf('Invalid ignoreErrors paths list in PHPStan baseline "%s".', $sourceLabel));
+        }
+
+        $paths = [];
+        foreach ($entry['paths'] as $path) {
+            if (!is_string($path) || trim($path) === '') {
+                throw new InvalidArgumentException(sprintf('Invalid ignoreErrors paths entry in PHPStan baseline "%s".', $sourceLabel));
             }
+            $paths[] = $path;
         }
 
         return $paths;
@@ -255,19 +315,21 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
     /**
      * @param array<array-key, mixed> $decoded
      * @param list<string>            $workspaceRoots
-     * @param array<string, true>     $visited
+     * @param array<string, true>     $activeStack
+     * @param array<string, true>     $loaded
      */
     private function mergeFileIncludes(
         array $decoded,
         string $baseDir,
         array $workspaceRoots,
-        array &$visited,
+        array &$activeStack,
+        array &$loaded,
         ToolDebtSummary $summary,
         string $sourceLabel,
     ): ToolDebtSummary {
         foreach ($this->extractIncludes($decoded, $sourceLabel) as $include) {
             $includePath = $this->joinPath($baseDir, $include);
-            $summary = $summary->add($this->parseFileRecursive($includePath, $workspaceRoots, $visited));
+            $summary = $summary->add($this->parseFileRecursive($includePath, $workspaceRoots, $activeStack, $loaded));
         }
 
         return $summary;
@@ -276,29 +338,42 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
     /**
      * @param array<array-key, mixed>   $decoded
      * @param ?Closure(string): ?string $includeLoader
-     * @param array<string, true>       $visited
+     * @param array<string, true>       $activeStack
+     * @param array<string, true>       $loaded
      */
     private function mergeContentIncludes(
         array $decoded,
         string $baseDir,
         ?Closure $includeLoader,
-        array &$visited,
+        array &$activeStack,
+        array &$loaded,
         ToolDebtSummary $summary,
         string $sourceLabel,
     ): ToolDebtSummary {
         $includes = $this->extractIncludes($decoded, $sourceLabel);
-        if ($includes === [] || $includeLoader === null) {
+        if ($includes === []) {
             return $summary;
+        }
+
+        if ($includeLoader === null) {
+            throw new InvalidArgumentException(sprintf('PHPStan baseline "%s" contains "includes", but no include loader was provided.', $sourceLabel));
         }
 
         foreach ($includes as $include) {
             $includeRelPath = $this->normalizeRelativePath($this->joinPath($baseDir, $include));
+            if (isset($activeStack[$includeRelPath])) {
+                throw new InvalidArgumentException(sprintf('Circular include detected in PHPStan baseline "%s".', $includeRelPath));
+            }
+            if (isset($loaded[$includeRelPath])) {
+                continue;
+            }
+
             $includeContent = $includeLoader($includeRelPath);
             if ($includeContent === null) {
                 throw new InvalidArgumentException(sprintf('Included PHPStan baseline file "%s" does not exist.', $includeRelPath));
             }
 
-            $summary = $summary->add($this->parseContentRecursive($includeContent, $includeRelPath, $includeLoader, $visited));
+            $summary = $summary->add($this->parseContentRecursive($includeContent, $includeRelPath, $includeLoader, $activeStack, $loaded));
         }
 
         return $summary;

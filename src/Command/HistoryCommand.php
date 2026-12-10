@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sebb\QualityNotes\Command;
 
 use Sebb\QualityNotes\Config\ProjectConfigLoader;
+use Sebb\QualityNotes\Debt\DebtSummary;
 use Sebb\QualityNotes\Git\BaselineResolutionStrategy;
 use Sebb\QualityNotes\Git\GitNotesStorage;
 use Sebb\QualityNotes\Git\GitNotesStorageFactoryInterface;
@@ -326,14 +327,33 @@ final readonly class HistoryCommand
         }
 
         $prevDebt = $this->findPreviousSnapshot($entry, $entriesBySha, $storage, $ref, MetricSection::Debt, $externalBaselineCache)?->debt;
-        $deltaStr = $prevDebt !== null
-            ? $this->formatIntDelta($debt->total - $prevDebt->total, lowerIsBetter: true)
+        $delta = $this->calculateDebtDelta($debt, $prevDebt);
+        $deltaStr = $delta !== null
+            ? $this->formatIntDelta($delta, lowerIsBetter: true)
             : '<fg=gray>-</>';
 
         return [
             sprintf('<options=bold>%d</>', $debt->total),
             $deltaStr,
         ];
+    }
+
+    private function calculateDebtDelta(DebtSummary $current, ?DebtSummary $previous): ?int
+    {
+        if ($previous === null) {
+            return null;
+        }
+
+        if ($current->tools === [] && $previous->tools === []) {
+            return $current->total - $previous->total;
+        }
+
+        $matchedTools = array_intersect_key($previous->tools, $current->tools);
+        if ($matchedTools === []) {
+            return null;
+        }
+
+        return $current->total - (new DebtSummary(tools: $matchedTools))->total;
     }
 
     /**

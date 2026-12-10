@@ -297,6 +297,13 @@ final class QualityDifferTest extends TestCase
             $baseline,
         ));
         self::assertStringContainsString('Baseline debt increased by 2', (string) $gates->evaluate($increaseExceeded));
+        self::assertFalse($gates->isMissingDebtBaseline($increaseExceeded));
+
+        $missingDebtBaseDiff = new QualityDiff(debt: (new DebtDiffer())->diff(
+            new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 5)]),
+        ));
+        self::assertTrue($gates->isMissingDebtBaseline($missingDebtBaseDiff));
+        self::assertFalse((new QualityGates(maxDebt: 10))->isMissingDebtBaseline($missingDebtBaseDiff));
 
         $missingBaselineGate = new QualityGates(maxDebt: 1);
         try {

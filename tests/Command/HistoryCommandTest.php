@@ -575,5 +575,41 @@ final class HistoryCommandTest extends TestCase
         self::assertStringContainsString('Debt Δ', $display);
         self::assertStringContainsString('7', $display);
         self::assertStringContainsString('-3', $display);
+
+        // Multi-tool previous note (phpstan: 10, psalm: 8) -> single-tool current (phpstan: 7) renders -3, not -11
+        $this->commitSnapshot('d3.txt', 'Commit 3 multi-tool base', $storage, new QualitySnapshot(
+            debt: new DebtSummary(tools: [
+                'phpstan' => new ToolDebtSummary(total: 10),
+                'psalm' => new ToolDebtSummary(total: 8),
+            ]),
+        ));
+        $this->commitSnapshot('d4.txt', 'Commit 4 phpstan only', $storage, new QualitySnapshot(
+            debt: new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 7)]),
+        ));
+        $this->commitSnapshot('d5.txt', 'Commit 5 disjoint tool', $storage, new QualitySnapshot(
+            debt: new DebtSummary(tools: ['deptrac' => new ToolDebtSummary(total: 2)]),
+        ));
+
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--limit' => '3',
+            '--no-fetch' => true,
+        ]));
+        $scopedDisplay = $tester->getDisplay();
+        self::assertStringContainsString('-3', $scopedDisplay);
+        self::assertStringNotContainsString('-11', $scopedDisplay);
+        self::assertStringNotContainsString('-5', $scopedDisplay);
+
+        // Tool-less DebtSummary entries still compute total delta
+        $this->commitSnapshot('d6.txt', 'Commit 6 empty tools base', $storage, new QualitySnapshot(
+            debt: new DebtSummary(total: 4),
+        ));
+        $this->commitSnapshot('d7.txt', 'Commit 7 empty tools curr', $storage, new QualitySnapshot(
+            debt: new DebtSummary(total: 1),
+        ));
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--limit' => '2',
+            '--no-fetch' => true,
+        ]));
+        self::assertStringContainsString('-3', $tester->getDisplay());
     }
 }

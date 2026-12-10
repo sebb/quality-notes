@@ -1480,5 +1480,22 @@ SH;
             '--no-fetch' => true,
         ]));
         self::assertStringContainsString('does not exist or is not readable', $ciTester->getDisplay());
+
+        // Disjoint tool in base note triggers visible GitHub ::warning:: for --max-debt-increase
+        $storage->recordNote(new \Sebb\QualityNotes\Snapshot\QualitySnapshot(
+            debt: new \Sebb\QualityNotes\Debt\DebtSummary(tools: ['psalm' => new \Sebb\QualityNotes\Debt\ToolDebtSummary(total: 3)]),
+        ), 'main');
+        $this->git->runGit(['notes', '--ref=quality', 'add', '-f', '-m', json_encode([
+            'version' => 1,
+            'debt' => ['total' => 3, 'tools' => ['psalm' => ['total' => 3, 'items' => []]]],
+        ], JSON_THROW_ON_ERROR), 'main']);
+
+        self::assertSame(Command::SUCCESS, $ciTester->execute([
+            '--phpstan-baseline' => [$baselinePath],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+            '--max-debt-increase' => '0',
+        ], ['capture_stderr_separately' => true]));
+        self::assertStringContainsString('::warning::Skipping --max-debt-increase because no comparable baseline debt note was found.', $ciTester->getErrorOutput());
     }
 }

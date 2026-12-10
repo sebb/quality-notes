@@ -281,6 +281,10 @@ final readonly class CiCommand
             $this->writeWarning($errorOutput, $context->provider, 'Skipping --max-mixed-types-increase because the baseline quality note predates mixed-type tracking.');
         }
 
+        if ($gates->isMissingDebtBaseline($qualityDiff)) {
+            $this->writeWarning($errorOutput, $context->provider, 'Skipping --max-debt-increase because no comparable baseline debt note was found.');
+        }
+
         if ($sarif !== null) {
             $this->writeFindingReport(
                 $sarif,

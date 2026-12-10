@@ -1184,5 +1184,46 @@ MD;
         );
         $flatMd = $this->createMarkdownFormatter()->format(new QualityDiff(debt: $flatItemDebtDiff));
         self::assertStringContainsString('| `src/Flat.php` | 2 |', $flatMd);
+
+        // Exact Markdown snapshot & decoded JSON schema shape for debt-only diff
+        $snapshotBase = new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 3, items: ['src/Foo.php' => 3])]);
+        $snapshotCurr = new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 5, items: ['src/Foo.php' => 5])]);
+        $snapshotDiff = new QualityDiff(debt: (new DebtDiffer())->diff($snapshotCurr, $snapshotBase, 'abc1234def'));
+
+        $expectedMarkdown = <<<'MD'
+            ### 📊 Quality Summary
+
+            Compared against `abc1234`
+
+            | Metric | Baseline | Current | Change |
+            | :--- | ---: | ---: | :--- |
+            | 🧱 Baseline Debt | 3 | 5 (phpstan: 5) | 🔴 **+2** |
+
+            <details>
+            <summary><strong>Changed Classes / Files</strong> (1)</summary>
+
+            | Class / File | 🧱 Debt |
+            | :--- | :--- |
+            | `src/Foo.php` | 5 🔴 **+2** |
+
+            </details>
+
+            MD;
+        self::assertSame($expectedMarkdown, $this->createMarkdownFormatter()->format($snapshotDiff));
+
+        /** @var array{debt: array{project_delta: int, tool_deltas: array<string, int>, baseline_commit: string, current: array{total: int, tools: array<string, array{total: int, items: array<string, int>}>}, changed_items: array<string, array{name: string, type: string, baseline: ?int, current: ?int, delta: int}>}} $decodedJson */
+        $decodedJson = json_decode((new JsonFormatter(QualitySerializer::createDefault()))->format($snapshotDiff), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame(2, $decodedJson['debt']['project_delta']);
+        self::assertSame(['phpstan' => 2], $decodedJson['debt']['tool_deltas']);
+        self::assertSame('abc1234def', $decodedJson['debt']['baseline_commit']);
+        self::assertSame(5, $decodedJson['debt']['current']['total']);
+        self::assertSame(['src/Foo.php' => 5], $decodedJson['debt']['current']['tools']['phpstan']['items']);
+        self::assertSame([
+            'delta' => 2,
+            'name' => 'src/Foo.php',
+            'type' => 'modified',
+            'baseline' => 3,
+            'current' => 5,
+        ], $decodedJson['debt']['changed_items']['src/Foo.php']);
     }
 }

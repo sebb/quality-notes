@@ -1239,5 +1239,22 @@ PHP);
             '--max-debt-increase' => '1',
         ]));
         self::assertStringContainsString('Baseline debt increased by 3', $compareTester->getDisplay());
+
+        // Base note without debt emits visible warning when --max-debt-increase is configured
+        $this->git->runGit(['checkout', '-b', 'feat/no-debt-base', 'main']);
+        $this->git->runGit(['notes', '--ref=quality', 'remove', 'main']);
+        self::assertSame(Command::SUCCESS, $recordTester->execute([
+            '--clover' => $clover,
+            '--commit' => 'main',
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+        ]));
+        self::assertSame(Command::SUCCESS, $compareTester->execute([
+            '--phpstan-baseline' => [$baseline1],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+            '--max-debt-increase' => '0',
+        ]));
+        self::assertStringContainsString('Skipping --max-debt-increase because no comparable baseline debt note was found.', $compareTester->getDisplay());
     }
 }

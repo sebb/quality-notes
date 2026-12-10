@@ -133,6 +133,13 @@ final readonly class QualityGates
             && $diff->types->projectMixedDelta === null;
     }
 
+    public function isMissingDebtBaseline(QualityDiff $diff): bool
+    {
+        return $this->maxDebtIncrease !== null
+            && $diff->debt !== null
+            && $diff->debt->projectDelta === null;
+    }
+
     private function evaluateCoverageGates(CoverageDiff $diff): ?string
     {
         $project = $diff->current->project;
