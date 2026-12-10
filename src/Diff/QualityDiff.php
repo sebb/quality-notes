@@ -13,6 +13,7 @@ final readonly class QualityDiff
         public ?CoverageDiff $coverage = null,
         public ?ComplexityDiff $complexity = null,
         public ?TypeCoverageDiff $types = null,
+        public ?DebtDiff $debt = null,
         #[Ignore]
         public SourceMetadata $metadata = new SourceMetadata(),
     ) {

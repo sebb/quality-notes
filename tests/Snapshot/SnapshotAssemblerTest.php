@@ -13,6 +13,7 @@ use Sebb\QualityNotes\Analysis\CyclomaticComplexityCalculator;
 use Sebb\QualityNotes\Analysis\SourceAnalyzer;
 use Sebb\QualityNotes\Analysis\TypeCoverageCalculator;
 use Sebb\QualityNotes\Coverage\CloverParser;
+use Sebb\QualityNotes\Debt\PhpStanBaselineParser;
 use Sebb\QualityNotes\Snapshot\SnapshotAssembler;
 use Symfony\Component\Process\Process;
 
@@ -46,6 +47,7 @@ final class SnapshotAssemblerTest extends TestCase
                 $nodeFinder,
                 (new ParserFactory())->createForNewestSupportedVersion(),
             ),
+            new PhpStanBaselineParser(),
         );
     }
 
@@ -169,5 +171,22 @@ final class SnapshotAssemblerTest extends TestCase
         $this->expectExceptionMessage('must be an absolute path');
 
         $this->createAssembler()->collect(null, ['src'], $this->tempDir, ' /app');
+    }
+
+    public function testCollectsAndCombinesMultiplePhpStanBaselines(): void
+    {
+        $b1 = $this->tempDir . '/phpstan-baseline.neon';
+        $b2 = $this->tempDir . '/phpstan-extra.neon';
+        file_put_contents($b1, "parameters:\n    ignoreErrors:\n        - { message: '#a#', count: 2, path: src/A.php }\n");
+        file_put_contents($b2, "parameters:\n    ignoreErrors:\n        - { message: '#b#', count: 3, path: src/A.php }\n        - { message: '#c#', path: src/B.php }\n");
+
+        $snapshot = $this->createAssembler()->collect(null, [], $this->tempDir, null, [$b1, $b2]);
+
+        self::assertNotNull($snapshot->debt);
+        self::assertSame(6, $snapshot->debt->total);
+        self::assertSame([
+            'src/A.php' => 5,
+            'src/B.php' => 1,
+        ], $snapshot->debt->tools['phpstan']->items);
     }
 }

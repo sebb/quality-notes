@@ -335,5 +335,6 @@ final class GitNotesStorageTest extends TestCase
         $fetched = (new GitNotesStorage(QualitySerializer::createDefault(), $this->git->repoDir))->readNote($commit1Sha);
         self::assertNotNull($fetched?->coverage);
         self::assertSame(90.0, $fetched->coverage->project->percentage);
+        self::assertNull($storage->readFileAtCommit($commit1Sha, '/'));
     }
 }

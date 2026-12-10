@@ -11,9 +11,12 @@ use Sebb\QualityNotes\Complexity\ComplexityProjectMetrics;
 use Sebb\QualityNotes\Complexity\ComplexitySummary;
 use Sebb\QualityNotes\Coverage\CoverageSummary;
 use Sebb\QualityNotes\Coverage\ItemMetrics;
+use Sebb\QualityNotes\Debt\DebtSummary;
+use Sebb\QualityNotes\Debt\ToolDebtSummary;
 use Sebb\QualityNotes\Diff\ComplexityDiff;
 use Sebb\QualityNotes\Diff\ComplexityItemDiff;
 use Sebb\QualityNotes\Diff\CoverageDiff;
+use Sebb\QualityNotes\Diff\DebtDiffer;
 use Sebb\QualityNotes\Diff\ItemChangeType;
 use Sebb\QualityNotes\Diff\ItemDiff;
 use Sebb\QualityNotes\Diff\QualityDiff;
@@ -300,6 +303,34 @@ final class GitHubAnnotationsFormatterTest extends TestCase
         self::assertSame(1, $warningsOnlyReport->omittedWarnings);
         self::assertCount(11, $warningsOnlyReport->lines);
         self::assertStringContainsString('Showing 10 of 11 warning(s) due to', $warningsOnlyReport->lines[10]);
+    }
+
+    public function testDebtBaselineScopesHotspotsAndEmitsDebtIncreaseAnnotations(): void
+    {
+        $baseDebt = new DebtSummary(tools: [
+            'phpstan' => new ToolDebtSummary(total: 2, items: ['src/Changed.php' => 2]),
+        ]);
+        $currDebt = new DebtSummary(tools: [
+            'phpstan' => new ToolDebtSummary(total: 5, items: ['src/Changed.php' => 5]),
+        ]);
+
+        $diff = new QualityDiff(
+            complexity: new ComplexityDiff(current: new ComplexitySummary(new ComplexityProjectMetrics(1, 1, 1, 10, new ComplexityDistribution(1, 1.0, 1), new ComplexityDistribution(20, 20.0, 20, 2)))),
+            debt: (new DebtDiffer())->diff($currDebt, $baseDebt, 'abc1234'),
+            metadata: new SourceMetadata(cognitiveHotspots: [
+                new MethodHotspot('App\Changed', 'fn', 'src/Changed.php', 10, 20.0),
+                new MethodHotspot('App\Untouched', 'fn', 'src/Untouched.php', 10, 20.0),
+            ]),
+        );
+
+        $report = $this->createFormatter()->format($diff);
+
+        self::assertCount(2, $report->lines);
+        $joined = implode("\n", $report->lines);
+        self::assertStringContainsString('title=Baseline debt increase', $joined);
+        self::assertStringContainsString('title=Cognitive complexity hotspot', $joined);
+        self::assertStringContainsString('src/Changed.php', $joined);
+        self::assertStringNotContainsString('src/Untouched.php', $joined);
     }
 
     private function createFormatter(): GitHubAnnotationsFormatter

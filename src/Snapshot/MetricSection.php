@@ -9,4 +9,5 @@ enum MetricSection: string
     case Coverage = 'coverage';
     case Complexity = 'complexity';
     case Types = 'types';
+    case Debt = 'debt';
 }

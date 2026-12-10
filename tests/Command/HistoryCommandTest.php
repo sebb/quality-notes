@@ -10,6 +10,8 @@ use Sebb\QualityNotes\Complexity\ComplexityProjectMetrics;
 use Sebb\QualityNotes\Complexity\ComplexitySummary;
 use Sebb\QualityNotes\Coverage\CoverageSummary;
 use Sebb\QualityNotes\Coverage\ItemMetrics;
+use Sebb\QualityNotes\Debt\DebtSummary;
+use Sebb\QualityNotes\Debt\ToolDebtSummary;
 use Sebb\QualityNotes\Git\GitNotesStorage;
 use Sebb\QualityNotes\Snapshot\QualitySnapshot;
 use Sebb\QualityNotes\Tests\Support\GitRepository;
@@ -547,5 +549,31 @@ final class HistoryCommandTest extends TestCase
         ]));
 
         self::assertStringContainsString('100.00% (3 mixed)', $tester->getDisplay());
+    }
+
+    public function testDisplaysDebtColumnsAndDeltasInHistory(): void
+    {
+        $storage = TestContainerFactory::createStorage($this->git->repoDir);
+        $this->commitSnapshot('d0.txt', 'Commit 0 no debt', $storage, new QualitySnapshot(
+            coverage: new CoverageSummary(new ItemMetrics(10, 8)),
+        ));
+        $this->commitSnapshot('d1.txt', 'Commit 1 debt', $storage, new QualitySnapshot(
+            debt: new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 10)]),
+        ));
+        $this->commitSnapshot('d2.txt', 'Commit 2 debt reduced', $storage, new QualitySnapshot(
+            debt: new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 7)]),
+        ));
+
+        $tester = TestContainerFactory::createCommandTester('history', $storage);
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--limit' => '3',
+            '--no-fetch' => true,
+        ]));
+
+        $display = $tester->getDisplay();
+        self::assertStringContainsString('Debt', $display);
+        self::assertStringContainsString('Debt Δ', $display);
+        self::assertStringContainsString('7', $display);
+        self::assertStringContainsString('-3', $display);
     }
 }

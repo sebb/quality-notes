@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sebb\QualityNotes\Report;
 
 use Sebb\QualityNotes\Diff\ComplexityItemDiff;
+use Sebb\QualityNotes\Diff\DebtItemDiff;
 use Sebb\QualityNotes\Diff\ItemChangeType;
 use Sebb\QualityNotes\Diff\ItemDiff;
 use Sebb\QualityNotes\Diff\QualityDiff;
@@ -96,6 +97,7 @@ final readonly class GitHubAnnotationsFormatter
         $this->collectSectionChangedTargets($diff->coverage->changedItems ?? [], $diff->metadata, $changedItemKeys, $changedPaths);
         $this->collectSectionChangedTargets($diff->complexity->changedItems ?? [], $diff->metadata, $changedItemKeys, $changedPaths);
         $this->collectSectionChangedTargets($diff->types->changedItems ?? [], $diff->metadata, $changedItemKeys, $changedPaths);
+        $this->collectSectionChangedTargets($diff->debt->changedItems ?? [], $diff->metadata, $changedItemKeys, $changedPaths);
 
         return array_values(array_filter(
             $findings,
@@ -109,13 +111,14 @@ final readonly class GitHubAnnotationsFormatter
     {
         return $diff->coverage?->baseline !== null
             || $diff->complexity?->baseline !== null
-            || $diff->types?->baseline !== null;
+            || $diff->types?->baseline !== null
+            || $diff->debt?->baseline !== null;
     }
 
     /**
-     * @param array<string, ItemDiff|ComplexityItemDiff|TypeCoverageItemDiff> $changedItems
-     * @param array<string, true>                                             $changedItemKeys
-     * @param array<string, true>                                             $changedPaths
+     * @param array<string, ItemDiff|ComplexityItemDiff|TypeCoverageItemDiff|DebtItemDiff> $changedItems
+     * @param array<string, true>                                                          $changedItemKeys
+     * @param array<string, true>                                                          $changedPaths
      */
     private function collectSectionChangedTargets(
         array $changedItems,

@@ -21,6 +21,7 @@ final readonly class ProjectConfigLoader
         'clover',
         'cloverRoot',
         'source',
+        'phpstanBaseline',
         'ref',
         'remote',
         'baseBranch',
@@ -43,6 +44,8 @@ final readonly class ProjectConfigLoader
         'newFileCoverageThreshold',
         'maxMixedTypes',
         'maxMixedTypesIncrease',
+        'maxDebt',
+        'maxDebtIncrease',
     ];
 
     public function loadForStorage(
@@ -80,6 +83,7 @@ final readonly class ProjectConfigLoader
             clover: $this->parseNullableString($data['clover'] ?? null, 'clover', $configPath),
             cloverRoot: $this->parseNullableAbsolutePath($data['cloverRoot'] ?? null, 'cloverRoot', $configPath),
             source: $this->parseSource($data['source'] ?? null, $configPath),
+            phpstanBaseline: $this->parseStringOrStringList($data['phpstanBaseline'] ?? null, 'phpstanBaseline', $configPath),
             ref: $this->parseNullableString($data['ref'] ?? null, 'ref', $configPath),
             remote: $this->parseNullableString($data['remote'] ?? null, 'remote', $configPath),
             baseBranch: $this->parseNullableString($data['baseBranch'] ?? null, 'baseBranch', $configPath),
@@ -196,6 +200,38 @@ final readonly class ProjectConfigLoader
         return $sources;
     }
 
+    /**
+     * @return ?list<string>
+     */
+    private function parseStringOrStringList(mixed $value, string $key, string $configPath): ?array
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        if (is_string($value)) {
+            if (trim($value) === '') {
+                throw new InvalidArgumentException(sprintf('Configuration key "%s" in "%s" must be a non-empty string or a non-empty array of strings.', $key, $configPath));
+            }
+
+            return [$value];
+        }
+
+        if (!is_array($value) || $value === [] || !array_is_list($value)) {
+            throw new InvalidArgumentException(sprintf('Configuration key "%s" in "%s" must be a non-empty string or a non-empty array of strings.', $key, $configPath));
+        }
+
+        $entries = [];
+        foreach ($value as $entry) {
+            if (!is_string($entry) || trim($entry) === '') {
+                throw new InvalidArgumentException(sprintf('Configuration key "%s" in "%s" must contain only non-empty strings.', $key, $configPath));
+            }
+            $entries[] = $entry;
+        }
+
+        return $entries;
+    }
+
     private function parseStrategy(mixed $value, string $configPath): ?BaselineResolutionStrategy
     {
         $raw = $this->parseNullableString($value, 'strategy', $configPath);
@@ -231,6 +267,8 @@ final readonly class ProjectConfigLoader
             newFileCoverageThreshold: $this->parsePercentage($vars['newFileCoverageThreshold'] ?? null, 'gates.newFileCoverageThreshold', $configPath),
             maxMixedTypes: $this->parseNonNegativeInt($vars['maxMixedTypes'] ?? null, 'gates.maxMixedTypes', $configPath),
             maxMixedTypesIncrease: $this->parseNonNegativeInt($vars['maxMixedTypesIncrease'] ?? null, 'gates.maxMixedTypesIncrease', $configPath),
+            maxDebt: $this->parseNonNegativeInt($vars['maxDebt'] ?? null, 'gates.maxDebt', $configPath),
+            maxDebtIncrease: $this->parseNonNegativeInt($vars['maxDebtIncrease'] ?? null, 'gates.maxDebtIncrease', $configPath),
         );
     }
 

@@ -11,9 +11,12 @@ use Sebb\QualityNotes\Complexity\ComplexityProjectMetrics;
 use Sebb\QualityNotes\Complexity\ComplexitySummary;
 use Sebb\QualityNotes\Coverage\CoverageSummary;
 use Sebb\QualityNotes\Coverage\ItemMetrics;
+use Sebb\QualityNotes\Debt\DebtSummary;
+use Sebb\QualityNotes\Debt\ToolDebtSummary;
 use Sebb\QualityNotes\Diff\ComplexityDiff;
 use Sebb\QualityNotes\Diff\ComplexityItemDiff;
 use Sebb\QualityNotes\Diff\CoverageDiff;
+use Sebb\QualityNotes\Diff\DebtDiffer;
 use Sebb\QualityNotes\Diff\ItemChangeType;
 use Sebb\QualityNotes\Diff\ItemDiff;
 use Sebb\QualityNotes\Diff\QualityDiff;
@@ -261,6 +264,22 @@ final class SarifFormatterTest extends TestCase
         $decoded = $this->decodeSarif($report->json);
         self::assertSame([], $decoded['runs'][0]['tool']['driver']['rules']);
         self::assertSame([], $decoded['runs'][0]['results']);
+    }
+
+    public function testEmitsBaselineDebtIncreaseIntoSarifResults(): void
+    {
+        $base = new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 2, items: ['src/Foo.php' => 2])]);
+        $curr = new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 7, items: ['src/Foo.php' => 7])]);
+
+        $report = $this->createFormatter()->format(new QualityDiff(
+            debt: (new DebtDiffer())->diff($curr, $base, 'abc1234'),
+        ));
+
+        $decoded = $this->decodeSarif($report->json);
+        self::assertCount(1, $decoded['runs'][0]['results']);
+        self::assertSame('quality-notes/baseline-debt-increase', $decoded['runs'][0]['results'][0]['ruleId']);
+        self::assertSame('warning', $decoded['runs'][0]['results'][0]['level']);
+        self::assertSame('src/Foo.php', $decoded['runs'][0]['results'][0]['locations'][0]['physicalLocation']['artifactLocation']['uri']);
     }
 
     private function createFormatter(): SarifFormatter

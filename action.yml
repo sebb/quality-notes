@@ -23,6 +23,10 @@ inputs:
     description: 'PHP source files or directories for complexity and type coverage analysis (comma- or newline-separated)'
     required: false
     default: ''
+  phpstan-baseline:
+    description: 'PHPStan baseline NEON file paths for baseline debt tracking (comma- or newline-separated)'
+    required: false
+    default: ''
   config:
     description: 'Path to a quality-notes JSON configuration file (optional)'
     required: false
@@ -65,6 +69,14 @@ inputs:
     default: ''
   max-mixed-types-increase:
     description: 'Maximum allowed increase in explicit mixed type declarations vs baseline (optional)'
+    required: false
+    default: ''
+  max-debt:
+    description: 'Maximum allowed total baseline debt (optional)'
+    required: false
+    default: ''
+  max-debt-increase:
+    description: 'Maximum allowed increase in total baseline debt vs baseline (optional)'
     required: false
     default: ''
   max-crap:
@@ -132,6 +144,7 @@ runs:
         CLOVER_FILE: ${{ inputs.clover-file }}
         CLOVER_ROOT: ${{ inputs.clover-root }}
         SOURCE_INPUT: ${{ inputs.source }}
+        PHPSTAN_BASELINE_INPUT: ${{ inputs.phpstan-baseline }}
         CONFIG_FILE: ${{ inputs.config }}
         BASE_BRANCH: ${{ inputs.base-branch }}
         STRATEGY: ${{ inputs.strategy }}
@@ -149,6 +162,8 @@ runs:
         MAX_TYPE_COVERAGE_DROP: ${{ inputs.max-type-coverage-drop }}
         MAX_MIXED_TYPES: ${{ inputs.max-mixed-types }}
         MAX_MIXED_TYPES_INCREASE: ${{ inputs.max-mixed-types-increase }}
+        MAX_DEBT: ${{ inputs.max-debt }}
+        MAX_DEBT_INCREASE: ${{ inputs.max-debt-increase }}
         MAX_CRAP: ${{ inputs.max-crap }}
         NEW_FILE_COVERAGE_THRESHOLD: ${{ inputs.new-file-coverage-threshold }}
         GITHUB_PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -196,6 +211,19 @@ runs:
             src_path="${src_path%"${src_path##*[![:space:]]}"}"
             if [ -n "$src_path" ]; then
               ARGS+=(--source="$src_path")
+            fi
+          done
+        fi
+
+        if [ -n "$PHPSTAN_BASELINE_INPUT" ]; then
+          set -f
+          IFS=$',\n' read -r -d '' -a RAW_PHPSTAN_BASELINES < <(printf '%s\0' "$PHPSTAN_BASELINE_INPUT") || true
+          set +f
+          for baseline_path in "${RAW_PHPSTAN_BASELINES[@]}"; do
+            baseline_path="${baseline_path#"${baseline_path%%[![:space:]]*}"}"
+            baseline_path="${baseline_path%"${baseline_path##*[![:space:]]}"}"
+            if [ -n "$baseline_path" ]; then
+              ARGS+=(--phpstan-baseline="$baseline_path")
             fi
           done
         fi
@@ -248,6 +276,14 @@ runs:
 
         if [ -n "$MAX_MIXED_TYPES_INCREASE" ]; then
           ARGS+=(--max-mixed-types-increase="$MAX_MIXED_TYPES_INCREASE")
+        fi
+
+        if [ -n "$MAX_DEBT" ]; then
+          ARGS+=(--max-debt="$MAX_DEBT")
+        fi
+
+        if [ -n "$MAX_DEBT_INCREASE" ]; then
+          ARGS+=(--max-debt-increase="$MAX_DEBT_INCREASE")
         fi
 
         if [ -n "$MAX_CRAP" ]; then

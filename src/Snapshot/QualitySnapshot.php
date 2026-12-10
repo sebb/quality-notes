@@ -7,6 +7,7 @@ namespace Sebb\QualityNotes\Snapshot;
 use RuntimeException;
 use Sebb\QualityNotes\Complexity\ComplexitySummary;
 use Sebb\QualityNotes\Coverage\CoverageSummary;
+use Sebb\QualityNotes\Debt\DebtSummary;
 use Sebb\QualityNotes\Types\TypeCoverageSummary;
 use Symfony\Component\Serializer\Attribute\Ignore;
 
@@ -22,6 +23,7 @@ final readonly class QualitySnapshot
         public ?CoverageSummary $coverage = null,
         public ?ComplexitySummary $complexity = null,
         public ?TypeCoverageSummary $types = null,
+        public ?DebtSummary $debt = null,
         #[Ignore]
         public array $extra = [],
         #[Ignore]
@@ -35,6 +37,7 @@ final readonly class QualitySnapshot
             MetricSection::Coverage => $this->coverage !== null,
             MetricSection::Complexity => $this->complexity !== null,
             MetricSection::Types => $this->types !== null,
+            MetricSection::Debt => $this->debt !== null,
         };
     }
 
@@ -45,6 +48,7 @@ final readonly class QualitySnapshot
             && $this->coverage === null
             && $this->complexity === null
             && $this->types === null
+            && $this->debt === null
             && $this->extra === [];
     }
 
@@ -74,6 +78,10 @@ final readonly class QualitySnapshot
             );
         }
 
+        if ($this->debt !== null) {
+            $details[] = $this->formatDebtSummary($this->debt);
+        }
+
         return implode('; ', $details);
     }
 
@@ -88,12 +96,32 @@ final readonly class QualitySnapshot
             throw new RuntimeException(sprintf('Cannot merge quality note with unsupported schema version (existing: %d, incoming: %d, supported: 1..%d).', $this->version, $incoming->version, self::CURRENT_VERSION));
         }
 
+        $mergedDebt = match (true) {
+            $this->debt !== null && $incoming->debt !== null => $this->debt->merge($incoming->debt),
+            default => $incoming->debt ?? $this->debt,
+        };
+
         return new self(
             version: max($this->version, $incoming->version),
             coverage: $incoming->coverage ?? $this->coverage,
             complexity: $incoming->complexity ?? $this->complexity,
             types: $incoming->types ?? $this->types,
+            debt: $mergedDebt,
             extra: array_replace($this->extra, $incoming->extra),
         );
+    }
+
+    private function formatDebtSummary(DebtSummary $debt): string
+    {
+        if ($debt->tools === []) {
+            return sprintf('debt %d', $debt->total);
+        }
+
+        $toolParts = [];
+        foreach ($debt->tools as $tool => $summary) {
+            $toolParts[] = sprintf('%s: %d', $tool, $summary->total);
+        }
+
+        return sprintf('debt %d (%s)', $debt->total, implode(', ', $toolParts));
     }
 }

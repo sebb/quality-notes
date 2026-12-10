@@ -11,9 +11,12 @@ use Sebb\QualityNotes\Complexity\ComplexityProjectMetrics;
 use Sebb\QualityNotes\Complexity\ComplexitySummary;
 use Sebb\QualityNotes\Coverage\CoverageSummary;
 use Sebb\QualityNotes\Coverage\ItemMetrics;
+use Sebb\QualityNotes\Debt\DebtSummary;
+use Sebb\QualityNotes\Debt\ToolDebtSummary;
 use Sebb\QualityNotes\Diff\ComplexityDiffer;
 use Sebb\QualityNotes\Diff\ComplexityItemDiff;
 use Sebb\QualityNotes\Diff\CoverageDiffer;
+use Sebb\QualityNotes\Diff\DebtDiffer;
 use Sebb\QualityNotes\Diff\ItemChangeType;
 use Sebb\QualityNotes\Diff\ItemDiff;
 use Sebb\QualityNotes\Diff\QualityDiff;
@@ -24,6 +27,8 @@ use Sebb\QualityNotes\Report\MarkdownFormatter;
 use Sebb\QualityNotes\Report\UnifiedItemRow;
 use Sebb\QualityNotes\Report\UnifiedItemTableBuilder;
 use Sebb\QualityNotes\Serializer\QualitySerializer;
+use Sebb\QualityNotes\Snapshot\ItemLocation;
+use Sebb\QualityNotes\Snapshot\SourceMetadata;
 use Sebb\QualityNotes\Types\TypeBucket;
 use Sebb\QualityNotes\Types\TypeCoverageMetrics;
 use Sebb\QualityNotes\Types\TypeCoverageSummary;
@@ -1068,5 +1073,116 @@ MD;
     private function createMarkdownFormatter(): MarkdownFormatter
     {
         return new MarkdownFormatter(new UnifiedItemTableBuilder());
+    }
+
+    public function testFormatsDebtInConsoleMarkdownJsonAndUnifiedTable(): void
+    {
+        $baseDebt = new DebtSummary(tools: [
+            'phpstan' => new ToolDebtSummary(total: 12, items: [
+                'App\\Deleted' => 2,
+                'src/Alpha.php' => 2,
+                'src/Beta.php' => 2,
+                'src/Cleared.php' => 3,
+                'src/Multi.php' => 3,
+            ]),
+        ]);
+        $currDebt = new DebtSummary(tools: [
+            'phpstan' => new ToolDebtSummary(total: 13, items: [
+                'src/Alpha.php' => 4,
+                'src/Beta.php' => 2,
+                'src/Multi.php' => 2,
+                'src/NewDebt.php' => 3,
+                'src/Procedural.php' => 2,
+            ]),
+        ]);
+
+        $debtDiff = (new DebtDiffer())->diff($currDebt, $baseDebt, 'abc1234');
+        $coverageDiff = (new CoverageDiffer())->diff(
+            new CoverageSummary(new ItemMetrics(30, 24), [
+                'App\\Alpha' => new ItemMetrics(10, 8),
+                'App\\Beta' => new ItemMetrics(10, 9),
+                'App\\MultiOne' => new ItemMetrics(10, 7),
+                'src/Procedural.php' => new ItemMetrics(10, 5),
+            ]),
+            new CoverageSummary(new ItemMetrics(40, 32), [
+                'App\\Alpha' => new ItemMetrics(10, 8),
+                'App\\Beta' => new ItemMetrics(10, 8),
+                'App\\Deleted' => new ItemMetrics(10, 8),
+                'App\\MultiOne' => new ItemMetrics(10, 8),
+                'src/Procedural.php' => new ItemMetrics(10, 8),
+            ]),
+            'abc1234',
+        );
+
+        $metadata = new SourceMetadata(itemLocations: [
+            'App\\Alpha' => new ItemLocation('src/Alpha.php', 10),
+            'App\\Beta' => new ItemLocation('src/Beta.php', 10),
+            'App\\MultiOne' => new ItemLocation('src/Multi.php', 5),
+            'App\\MultiTwo' => new ItemLocation('src/Multi.php', 20),
+        ]);
+
+        // Coverage + Debt must NOT take formatCoverageOnly()
+        $diff = new QualityDiff(coverage: $coverageDiff, debt: $debtDiff, metadata: $metadata);
+
+        $consoleOutput = new BufferedOutput();
+        (new ConsoleFormatter())->render($diff, $consoleOutput);
+        $console = $consoleOutput->fetch();
+        self::assertStringContainsString('Baseline Debt: 12 ➔ 13 (+1 vs abc1234 | phpstan: 13)', $console);
+        self::assertStringContainsString('NEW DEBT', $console);
+        self::assertStringContainsString('CLEARED', $console);
+
+        $markdown = $this->createMarkdownFormatter()->format($diff);
+        self::assertStringContainsString('### 📊 Quality Summary', $markdown);
+        self::assertStringContainsString('| 🧱 Baseline Debt | 12 | 13 (phpstan: 13) | 🔴 **+1** |', $markdown);
+        self::assertStringContainsString('🧱 Debt', $markdown);
+        // App\Alpha maps via SourceMetadata::itemLocations from src/Alpha.php
+        self::assertStringContainsString('`App\Alpha`', $markdown);
+        self::assertStringContainsString('4 🔴 **+2**', $markdown);
+        // App\Deleted is removed everywhere (coverage + debt)
+        self::assertStringContainsString('🗑️ ~~`App\Deleted`~~', $markdown);
+        self::assertStringContainsString('~~2~~', $markdown);
+        // Multi-class file src/Multi.php stays as file row; cleared debt does NOT show deleted-file strikethrough
+        self::assertStringContainsString('`src/Multi.php`', $markdown);
+        self::assertStringContainsString('`src/Cleared.php`', $markdown);
+        self::assertStringNotContainsString('~~`src/Cleared.php`~~', $markdown);
+        self::assertStringNotContainsString('🆕 `src/NewDebt.php`', $markdown);
+
+        // Debt-only without baseline
+        $noBaseDiff = new QualityDiff(debt: (new DebtDiffer())->diff($currDebt));
+        $noBaseConsole = new BufferedOutput();
+        (new ConsoleFormatter())->render($noBaseDiff, $noBaseConsole);
+        self::assertStringContainsString('Baseline Debt: 13 (phpstan: 13) — no baseline note found', $noBaseConsole->fetch());
+        $noBaseMd = $this->createMarkdownFormatter()->format($noBaseDiff);
+        self::assertStringContainsString('🆕 No baseline', $noBaseMd);
+
+        $json = (new JsonFormatter(QualitySerializer::createDefault()))->format($diff);
+        self::assertStringContainsString('"debt"', $json);
+        self::assertStringContainsString('"project_delta": 1', $json);
+
+        // Unchanged debt with no item-level changes & empty tools
+        $unchangedDebt = new DebtSummary();
+        $unchangedDiff = new QualityDiff(
+            coverage: $coverageDiff,
+            debt: new \Sebb\QualityNotes\Diff\DebtDiff($unchangedDebt, $unchangedDebt, 'abc1234'),
+        );
+        $unchangedConsole = new BufferedOutput();
+        (new ConsoleFormatter())->render($unchangedDiff, $unchangedConsole);
+        $unchangedConsoleStr = $unchangedConsole->fetch();
+        self::assertStringContainsString('Baseline Debt: 0 (unchanged vs abc1234 | total)', $unchangedConsoleStr);
+        self::assertStringContainsString('No item-level baseline debt changes.', $unchangedConsoleStr);
+
+        $unchangedMd = $this->createMarkdownFormatter()->format($unchangedDiff);
+        self::assertStringContainsString('| 🧱 Baseline Debt | 0 | 0 | ⚪ Unchanged |', $unchangedMd);
+
+        $flatItemDebtDiff = new \Sebb\QualityNotes\Diff\DebtDiff(
+            current: new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 2, items: ['src/Flat.php' => 2])]),
+            baseline: new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 2, items: ['src/Flat.php' => 2])]),
+            baselineCommit: 'abc1234',
+            changedItems: [
+                'src/Flat.php' => new \Sebb\QualityNotes\Diff\DebtItemDiff('src/Flat.php', ItemChangeType::Modified, 2, 2),
+            ],
+        );
+        $flatMd = $this->createMarkdownFormatter()->format(new QualityDiff(debt: $flatItemDebtDiff));
+        self::assertStringContainsString('| `src/Flat.php` | 2 |', $flatMd);
     }
 }

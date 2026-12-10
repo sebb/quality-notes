@@ -210,6 +210,34 @@ final class ProjectConfigLoaderTest extends TestCase
         self::assertSame($realBase . '/cov.xml', $config->resolveClover(null));
     }
 
+    public function testResolvesPhpStanBaselineStringAndListAndDebtGates(): void
+    {
+        file_put_contents($this->tempDir . '/' . ProjectConfig::DEFAULT_FILENAME, json_encode([
+            'phpstanBaseline' => 'phpstan-baseline.neon',
+            'gates' => [
+                'maxDebt' => 10,
+                'maxDebtIncrease' => 0,
+            ],
+        ], JSON_THROW_ON_ERROR));
+
+        $config = (new ProjectConfigLoader())->load(workspaceRoot: $this->tempDir);
+        $realBase = realpath($this->tempDir) ?: $this->tempDir;
+
+        self::assertSame([$realBase . '/phpstan-baseline.neon'], $config->resolvePhpStanBaselines([]));
+        self::assertSame(['custom.neon'], $config->resolvePhpStanBaselines(['custom.neon']));
+
+        $gates = $config->resolveGates(null, null, null, null, null, null, null, null);
+        self::assertSame(10, $gates->maxDebt);
+        self::assertSame(0, $gates->maxDebtIncrease);
+
+        file_put_contents($this->tempDir . '/' . ProjectConfig::DEFAULT_FILENAME, json_encode([
+            'phpstanBaseline' => ['a.neon', 'sub/b.neon'],
+        ], JSON_THROW_ON_ERROR));
+
+        $listConfig = (new ProjectConfigLoader())->load(workspaceRoot: $this->tempDir);
+        self::assertSame([$realBase . '/a.neon', $realBase . '/sub/b.neon'], $listConfig->resolvePhpStanBaselines([]));
+    }
+
     public function testThrowsForUnknownTopLevelKey(): void
     {
         file_put_contents($this->tempDir . '/' . ProjectConfig::DEFAULT_FILENAME, '{"unknown": true}');
@@ -265,6 +293,11 @@ final class ProjectConfigLoaderTest extends TestCase
         yield 'negative percentage' => ['{"gates": {"maxDrop": -1}}', 'must be between 0 and 100'];
         yield 'non-numeric maxCrap' => ['{"gates": {"maxCrap": "30"}}', 'must be a non-negative number'];
         yield 'negative maxCrap' => ['{"gates": {"maxCrap": -0.1}}', 'must be greater than or equal to 0'];
+        yield 'empty phpstanBaseline string' => ['{"phpstanBaseline": ""}', 'must be a non-empty string or a non-empty array of strings'];
+        yield 'empty phpstanBaseline array' => ['{"phpstanBaseline": []}', 'must be a non-empty string or a non-empty array of strings'];
+        yield 'empty phpstanBaseline entry' => ['{"phpstanBaseline": [""]}', 'must contain only non-empty strings'];
+        yield 'negative maxDebt' => ['{"gates": {"maxDebt": -1}}', 'must be a non-negative integer'];
+        yield 'negative maxDebtIncrease' => ['{"gates": {"maxDebtIncrease": -1}}', 'must be a non-negative integer'];
         yield 'float cognitive complexity' => ['{"gates": {"maxCognitiveComplexity": 15.5}}', 'must be a non-negative integer'];
         yield 'negative complexity increase' => ['{"gates": {"maxComplexityIncrease": -1}}', 'must be a non-negative integer'];
         yield 'float maxMixedTypes' => ['{"gates": {"maxMixedTypes": 1.5}}', 'must be a non-negative integer'];

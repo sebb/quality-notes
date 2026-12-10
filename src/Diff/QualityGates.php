@@ -19,14 +19,16 @@ final readonly class QualityGates
         public ?float $newFileCoverageThreshold = null,
         public ?int $maxMixedTypes = null,
         public ?int $maxMixedTypesIncrease = null,
+        public ?int $maxDebt = null,
+        public ?int $maxDebtIncrease = null,
     ) {
     }
 
-    public function validate(bool $hasClover, bool $hasSource): void
+    public function validate(bool $hasClover, bool $hasSource, bool $hasDebt = false): void
     {
         $this->validateOptionRanges();
 
-        if (!$hasClover && !$hasSource) {
+        if (!$hasClover && !$hasSource && !$hasDebt) {
             return;
         }
 
@@ -36,6 +38,10 @@ final readonly class QualityGates
 
         if (!$hasSource && $this->hasSourceGate()) {
             throw new InvalidArgumentException('Complexity and type coverage quality gates (--max-cognitive-complexity, --max-complexity-increase, --min-type-coverage, --max-type-coverage-drop, --max-mixed-types, --max-mixed-types-increase) require --source.');
+        }
+
+        if (!$hasDebt && $this->hasDebtGate()) {
+            throw new InvalidArgumentException('Baseline debt quality gates (--max-debt, --max-debt-increase) require a baseline option (e.g. --phpstan-baseline).');
         }
     }
 
@@ -51,6 +57,14 @@ final readonly class QualityGates
 
         if ($this->maxMixedTypesIncrease !== null && $this->maxMixedTypesIncrease < 0) {
             throw new InvalidArgumentException('The --max-mixed-types-increase option must be greater than or equal to 0.');
+        }
+
+        if ($this->maxDebt !== null && $this->maxDebt < 0) {
+            throw new InvalidArgumentException('The --max-debt option must be greater than or equal to 0.');
+        }
+
+        if ($this->maxDebtIncrease !== null && $this->maxDebtIncrease < 0) {
+            throw new InvalidArgumentException('The --max-debt-increase option must be greater than or equal to 0.');
         }
     }
 
@@ -72,6 +86,11 @@ final readonly class QualityGates
             || $this->maxMixedTypesIncrease !== null;
     }
 
+    private function hasDebtGate(): bool
+    {
+        return $this->maxDebt !== null || $this->maxDebtIncrease !== null;
+    }
+
     public function evaluate(QualityDiff $diff): ?string
     {
         if ($diff->coverage !== null) {
@@ -89,7 +108,14 @@ final readonly class QualityGates
         }
 
         if ($diff->types !== null) {
-            return $this->evaluateTypeCoverageGates($diff->types);
+            $failure = $this->evaluateTypeCoverageGates($diff->types);
+            if ($failure !== null) {
+                return $failure;
+            }
+        }
+
+        if ($diff->debt !== null) {
+            return $this->evaluateDebtGates($diff->debt);
         }
 
         return null;
@@ -191,6 +217,27 @@ final readonly class QualityGates
                 $diff->baseline?->project->mixed ?? 0,
                 $project->mixed ?? 0,
                 $this->maxMixedTypesIncrease,
+            );
+        }
+
+        return null;
+    }
+
+    private function evaluateDebtGates(DebtDiff $diff): ?string
+    {
+        $currentTotal = $diff->current->total;
+
+        if ($this->maxDebt !== null && $currentTotal > $this->maxDebt) {
+            return sprintf('Baseline debt (%d) exceeds the maximum allowed threshold of %d.', $currentTotal, $this->maxDebt);
+        }
+
+        if ($this->maxDebtIncrease !== null && $diff->projectDelta !== null && $diff->projectDelta > $this->maxDebtIncrease) {
+            return sprintf(
+                'Baseline debt increased by %d (from %d to %d), which exceeds the maximum allowed increase of %d.',
+                $diff->projectDelta,
+                $diff->baseline->total ?? 0,
+                $currentTotal,
+                $this->maxDebtIncrease,
             );
         }
 

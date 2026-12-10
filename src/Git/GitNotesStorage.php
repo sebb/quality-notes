@@ -426,6 +426,27 @@ final readonly class GitNotesStorage
         return $sha;
     }
 
+    public function readFileAtCommit(string $commitSha, string $relativePath): ?string
+    {
+        $normalizedPath = ltrim(str_replace('\\', '/', $relativePath), '/');
+        if ($normalizedPath === '') {
+            return null;
+        }
+
+        $process = $this->createProcess([
+            'git',
+            'show',
+            sprintf('%s:%s', $commitSha, $normalizedPath),
+        ]);
+        $process->run();
+
+        if (!$process->isSuccessful()) {
+            return null;
+        }
+
+        return $process->getOutput();
+    }
+
     private function tryResolveCommitSha(string $ref): ?string
     {
         $process = $this->createProcess([

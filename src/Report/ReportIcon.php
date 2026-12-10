@@ -12,6 +12,7 @@ enum ReportIcon: string
     case CognitiveComplexity = '🧠';
     case CyclomaticComplexity = '🕸️';
     case TypeCoverage = '🧩';
+    case Debt = '🧱';
     case Improved = '🟢';
     case Regressed = '🔴';
     case Unchanged = '⚪';

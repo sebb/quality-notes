@@ -535,4 +535,99 @@ final class BackfillCommandTest extends TestCase
         self::assertNotNull($note?->complexity);
         self::assertNotNull($note->types);
     }
+
+    public function testFastDebtOnlyBackfillReadsGitBlobsSkipsPredatingCommitsAndMergesExistingNotes(): void
+    {
+        mkdir($this->git->repoDir . '/build/phpstan', 0777, true);
+        file_put_contents($this->git->repoDir . '/README.md', "# Repo\n");
+        $this->git->runGit(['add', 'README.md']);
+        $this->git->runGit(['commit', '-m', 'Commit 1 predates baseline']);
+        $sha1 = trim($this->git->runGit(['rev-parse', 'HEAD']));
+
+        file_put_contents($this->git->repoDir . '/build/phpstan/extra.neon', "parameters:\n    ignoreErrors:\n        - { message: '#e#', count: 2, path: ../../src/Extra.php }\n");
+        file_put_contents($this->git->repoDir . '/phpstan-baseline.neon', "includes:\n    - build/phpstan/extra.neon\nparameters:\n    ignoreErrors:\n        - { message: '#a#', count: 3, path: src/Core.php }\n");
+        $this->git->runGit(['add', 'build/phpstan/extra.neon', 'phpstan-baseline.neon']);
+        $this->git->runGit(['commit', '-m', 'Commit 2 introduces baseline']);
+        $sha2 = trim($this->git->runGit(['rev-parse', 'HEAD']));
+
+        // Pre-existing coverage note on Commit 2 must be preserved when backfilling debt
+        $storage = TestContainerFactory::createStorage($this->git->repoDir);
+        $storage->recordNote(new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(20, 18))), $sha2);
+
+        $tester = TestContainerFactory::createCommandTester('backfill', $storage);
+        $exitCode = $tester->execute([
+            '--phpstan-baseline' => ['phpstan-baseline.neon'],
+            '--limit' => '2',
+            '--no-fetch' => true,
+        ]);
+
+        self::assertSame(Command::SUCCESS, $exitCode);
+        $display = $tester->getDisplay();
+        self::assertStringContainsString('none of the specified baseline files exist at this commit', $display);
+        self::assertStringContainsString('debt 5', $display);
+
+        self::assertNull($storage->readNote($sha1));
+        $note2 = $storage->readNote($sha2);
+        self::assertNotNull($note2?->coverage);
+        self::assertSame(90.0, $note2->coverage->project->percentage);
+        self::assertNotNull($note2->debt);
+        self::assertSame(5, $note2->debt->total);
+        self::assertSame(['src/Core.php' => 3, 'src/Extra.php' => 2], $note2->debt->tools['phpstan']->items);
+
+        // Re-running without --force skips Commit 2 (already has phpstan debt)
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--phpstan-baseline' => ['phpstan-baseline.neon'],
+            '--limit' => '1',
+            '--no-fetch' => true,
+        ]));
+        self::assertStringContainsString('All inspected commits already have quality notes.', $tester->getDisplay());
+
+        // Combined --source + --phpstan-baseline backfill and malformed NEON error handling
+        mkdir($this->git->repoDir . '/src', 0777, true);
+        file_put_contents($this->git->repoDir . '/src/App.php', "<?php\nfinal class App {}\n");
+        $this->git->runGit(['add', 'src/App.php']);
+        $this->git->runGit(['commit', '-m', 'Commit 3 adds App.php']);
+
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--source' => ['src'],
+            '--phpstan-baseline' => ['phpstan-baseline.neon'],
+            '--limit' => '1',
+            '--no-fetch' => true,
+        ]));
+        $note3 = $storage->readNote('HEAD');
+        self::assertNotNull($note3?->complexity);
+        self::assertNotNull($note3->debt);
+
+        // Malformed NEON in debt-only backfill is skipped gracefully
+        file_put_contents($this->git->repoDir . '/phpstan-baseline.neon', "parameters:\n\tignoreErrors: [\n");
+        $this->git->runGit(['add', 'phpstan-baseline.neon']);
+        $this->git->runGit(['commit', '-m', 'Commit 4 malformed baseline']);
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--phpstan-baseline' => ['phpstan-baseline.neon'],
+            '--limit' => '1',
+            '--no-fetch' => true,
+        ]));
+        self::assertStringContainsString('Invalid NEON', $tester->getDisplay());
+
+        // Commit 1 has neither src/ nor phpstan-baseline.neon: combined --source + --phpstan-baseline skips it
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--source' => ['src'],
+            '--phpstan-baseline' => ['phpstan-baseline.neon'],
+            '--branch' => $sha1,
+            '--limit' => '1',
+            '--no-fetch' => true,
+        ]));
+        self::assertStringContainsString('none of the specified source paths exist at this commit', $tester->getDisplay());
+
+        // Commit 2 has phpstan-baseline.neon but not missing_dir: records debt without failing
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--source' => ['missing_dir'],
+            '--phpstan-baseline' => ['phpstan-baseline.neon'],
+            '--branch' => $sha2,
+            '--limit' => '1',
+            '--force' => true,
+            '--no-fetch' => true,
+        ]));
+        self::assertStringContainsString('debt 5', $tester->getDisplay());
+    }
 }

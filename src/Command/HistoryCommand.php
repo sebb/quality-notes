@@ -74,10 +74,10 @@ final readonly class HistoryCommand
         }
 
         $entriesBySha = $this->indexEntriesBySha($entries);
-        [$hasCoverage, $hasComplexity, $hasTypes] = $this->detectVisibleSections($entries);
+        [$hasCoverage, $hasComplexity, $hasTypes, $hasDebt] = $this->detectVisibleSections($entries);
 
         $table = new Table($output);
-        $table->setHeaders($this->buildHeaders($hasCoverage, $hasComplexity, $hasTypes));
+        $table->setHeaders($this->buildHeaders($hasCoverage, $hasComplexity, $hasTypes, $hasDebt));
 
         /** @var array<string, ?QualitySnapshot> $externalBaselineCache */
         $externalBaselineCache = [];
@@ -88,6 +88,7 @@ final readonly class HistoryCommand
                 $hasCoverage,
                 $hasComplexity,
                 $hasTypes,
+                $hasDebt,
                 $entriesBySha,
                 $storage,
                 $effectiveRef,
@@ -118,37 +119,39 @@ final readonly class HistoryCommand
     /**
      * @param list<HistoryEntry> $entries
      *
-     * @return array{bool, bool, bool}
+     * @return array{bool, bool, bool, bool}
      */
     private function detectVisibleSections(array $entries): array
     {
         $hasCoverage = false;
         $hasComplexity = false;
         $hasTypes = false;
+        $hasDebt = false;
 
         foreach ($entries as $entry) {
             $hasCoverage = $hasCoverage || $entry->snapshot?->coverage !== null;
             $hasComplexity = $hasComplexity || $entry->snapshot?->complexity !== null;
             $hasTypes = $hasTypes || $entry->snapshot?->types !== null;
+            $hasDebt = $hasDebt || $entry->snapshot?->debt !== null;
         }
 
-        if (!$hasCoverage && !$hasComplexity && !$hasTypes) {
+        if (!$hasCoverage && !$hasComplexity && !$hasTypes && !$hasDebt) {
             $hasCoverage = true;
         }
 
-        return [$hasCoverage, $hasComplexity, $hasTypes];
+        return [$hasCoverage, $hasComplexity, $hasTypes, $hasDebt];
     }
 
     /**
      * @return list<string>
      */
-    private function buildHeaders(bool $hasCoverage, bool $hasComplexity, bool $hasTypes): array
+    private function buildHeaders(bool $hasCoverage, bool $hasComplexity, bool $hasTypes, bool $hasDebt): array
     {
         $headers = ['Commit', 'Date'];
 
         if ($hasCoverage) {
             $headers[] = 'Test Coverage';
-            $headers[] = $hasComplexity || $hasTypes ? 'Test Δ' : 'Delta';
+            $headers[] = $hasComplexity || $hasTypes || $hasDebt ? 'Test Δ' : 'Delta';
             $headers[] = 'Statements';
         }
         if ($hasComplexity) {
@@ -158,6 +161,10 @@ final readonly class HistoryCommand
         if ($hasTypes) {
             $headers[] = 'Types';
             $headers[] = 'Types Δ';
+        }
+        if ($hasDebt) {
+            $headers[] = 'Debt';
+            $headers[] = 'Debt Δ';
         }
 
         $headers[] = 'Subject';
@@ -176,6 +183,7 @@ final readonly class HistoryCommand
         bool $hasCoverage,
         bool $hasComplexity,
         bool $hasTypes,
+        bool $hasDebt,
         array $entriesBySha,
         GitNotesStorage $storage,
         string $ref,
@@ -196,6 +204,10 @@ final readonly class HistoryCommand
 
         if ($hasTypes) {
             array_push($row, ...$this->buildTypesCells($entry, $entriesBySha, $storage, $ref, $externalBaselineCache));
+        }
+
+        if ($hasDebt) {
+            array_push($row, ...$this->buildDebtCells($entry, $entriesBySha, $storage, $ref, $externalBaselineCache));
         }
 
         $row[] = $entry->subject;
@@ -291,6 +303,35 @@ final readonly class HistoryCommand
 
         return [
             sprintf('<options=bold>%.2f%%</>%s', $types->project->percentage, $mixedSuffix),
+            $deltaStr,
+        ];
+    }
+
+    /**
+     * @param array<string, HistoryEntry>     $entriesBySha
+     * @param array<string, ?QualitySnapshot> $externalBaselineCache
+     *
+     * @return list<string>
+     */
+    private function buildDebtCells(
+        HistoryEntry $entry,
+        array $entriesBySha,
+        GitNotesStorage $storage,
+        string $ref,
+        array &$externalBaselineCache,
+    ): array {
+        $debt = $entry->snapshot?->debt;
+        if ($debt === null) {
+            return ['<fg=gray>N/A</>', '<fg=gray>-</>'];
+        }
+
+        $prevDebt = $this->findPreviousSnapshot($entry, $entriesBySha, $storage, $ref, MetricSection::Debt, $externalBaselineCache)?->debt;
+        $deltaStr = $prevDebt !== null
+            ? $this->formatIntDelta($debt->total - $prevDebt->total, lowerIsBetter: true)
+            : '<fg=gray>-</>';
+
+        return [
+            sprintf('<options=bold>%d</>', $debt->total),
             $deltaStr,
         ];
     }

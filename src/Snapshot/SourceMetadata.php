@@ -33,7 +33,7 @@ final readonly class SourceMetadata
             return $this->itemLocations[$itemKey];
         }
 
-        if (str_ends_with($itemKey, '.php') && !str_contains($itemKey, '\\')) {
+        if ((str_ends_with($itemKey, '.php') || str_contains($itemKey, '/')) && !str_contains($itemKey, '\\')) {
             return new ItemLocation($itemKey, 1);
         }
 

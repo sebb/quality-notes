@@ -11,8 +11,11 @@ use Sebb\QualityNotes\Complexity\ComplexityProjectMetrics;
 use Sebb\QualityNotes\Complexity\ComplexitySummary;
 use Sebb\QualityNotes\Coverage\CoverageSummary;
 use Sebb\QualityNotes\Coverage\ItemMetrics;
+use Sebb\QualityNotes\Debt\DebtSummary;
+use Sebb\QualityNotes\Debt\ToolDebtSummary;
 use Sebb\QualityNotes\Diff\ComplexityDiff;
 use Sebb\QualityNotes\Diff\CoverageDiff;
+use Sebb\QualityNotes\Diff\DebtDiffer;
 use Sebb\QualityNotes\Diff\ItemChangeType;
 use Sebb\QualityNotes\Diff\ItemDiff;
 use Sebb\QualityNotes\Diff\QualityDiff;
@@ -385,6 +388,42 @@ final class GitLabCodeQualityFormatterTest extends TestCase
         self::assertSame('minor', $decoded[1]['severity']);
         self::assertSame('src/MinorMixed.php', $decoded[1]['location']['path']);
         self::assertStringContainsString('increased by 2 (from 1 to 3)', $decoded[1]['description']);
+    }
+
+    public function testEmitsBaselineDebtIncreaseFindingsForModifiedAndNewlyBaselinedFiles(): void
+    {
+        $base = new DebtSummary(tools: [
+            'phpstan' => new ToolDebtSummary(total: 5, items: [
+                'src/Minor.php' => 2,
+                'src/Reduced.php' => 3,
+            ]),
+        ]);
+        $curr = new DebtSummary(tools: [
+            'phpstan' => new ToolDebtSummary(total: 14, items: [
+                'src/Minor.php' => 4,
+                'src/NewFile.php' => 6,
+                'src/Reduced.php' => 1,
+                '/outside/Abs.php' => 3,
+                'App\\UnresolvedFqcn' => 2,
+            ]),
+        ]);
+
+        $debtDiff = (new DebtDiffer())->diff($curr, $base, 'abc1234');
+        $report = $this->createFormatter()->format(new QualityDiff(debt: $debtDiff));
+        $decoded = $this->decodeFindings($report->json);
+
+        self::assertSame(1, $report->skippedNonRelativePaths);
+        self::assertCount(2, $decoded);
+
+        self::assertSame('quality-notes/baseline-debt-increase', $decoded[0]['check_name']);
+        self::assertSame('minor', $decoded[0]['severity']);
+        self::assertSame('src/Minor.php', $decoded[0]['location']['path']);
+        self::assertStringContainsString('increased by 2 (from 2 to 4)', $decoded[0]['description']);
+
+        self::assertSame('quality-notes/baseline-debt-increase', $decoded[1]['check_name']);
+        self::assertSame('major', $decoded[1]['severity']);
+        self::assertSame('src/NewFile.php', $decoded[1]['location']['path']);
+        self::assertStringContainsString('New baseline debt in src/NewFile.php: 6 ignored error(s)', $decoded[1]['description']);
     }
 
     private function createFormatter(): GitLabCodeQualityFormatter

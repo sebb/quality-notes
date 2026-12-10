@@ -7,6 +7,8 @@ namespace Sebb\QualityNotes\Report;
 use Sebb\QualityNotes\Diff\ComplexityDiff;
 use Sebb\QualityNotes\Diff\ComplexityItemDiff;
 use Sebb\QualityNotes\Diff\CoverageDiff;
+use Sebb\QualityNotes\Diff\DebtDiff;
+use Sebb\QualityNotes\Diff\DebtItemDiff;
 use Sebb\QualityNotes\Diff\ItemChangeType;
 use Sebb\QualityNotes\Diff\ItemDiff;
 use Sebb\QualityNotes\Diff\QualityDiff;
@@ -39,6 +41,14 @@ final readonly class ConsoleFormatter
                 $output->writeln('');
             }
             $this->renderTypes($diff->types, $output);
+            $hasPreviousSection = true;
+        }
+
+        if ($diff->debt !== null) {
+            if ($hasPreviousSection) {
+                $output->writeln('');
+            }
+            $this->renderDebt($diff->debt, $output);
         }
     }
 
@@ -356,6 +366,100 @@ final readonly class ConsoleFormatter
         }
 
         $this->renderTypesTable($diff->changedItems, $output);
+    }
+
+    private function renderDebt(DebtDiff $diff, OutputInterface $output): void
+    {
+        $toolsSuffix = $this->formatDebtToolsSuffix($diff);
+
+        if ($diff->baseline === null) {
+            $output->writeln(sprintf(
+                '<info>Baseline Debt:</info> <options=bold>%d</> (%s) — <comment>no baseline note found</comment>',
+                $diff->current->total,
+                $toolsSuffix,
+            ));
+
+            return;
+        }
+
+        $delta = $diff->projectDelta ?? 0;
+        if ($delta === 0) {
+            $output->writeln(sprintf(
+                '<info>Baseline Debt:</info> <options=bold>%d</> (<fg=gray>unchanged</> vs %s | %s)',
+                $diff->current->total,
+                $this->formatBaselineReference($diff->baselineCommit, $diff->commitsBehindTarget),
+                $toolsSuffix,
+            ));
+        } else {
+            $output->writeln(sprintf(
+                '<info>Baseline Debt:</info> %d ➔ <options=bold>%d</> (%s vs %s | %s)',
+                $diff->baseline->total,
+                $diff->current->total,
+                $this->formatColoredIntDelta($delta, lowerIsBetter: true),
+                $this->formatBaselineReference($diff->baselineCommit, $diff->commitsBehindTarget),
+                $toolsSuffix,
+            ));
+        }
+
+        if ($diff->changedItems === []) {
+            $output->writeln('No item-level baseline debt changes.');
+
+            return;
+        }
+
+        $this->renderDebtTable($diff->changedItems, $output);
+    }
+
+    private function formatDebtToolsSuffix(DebtDiff $diff): string
+    {
+        if ($diff->current->tools === []) {
+            return 'total';
+        }
+
+        $parts = [];
+        foreach ($diff->current->tools as $tool => $summary) {
+            $parts[] = sprintf('%s: %d', $tool, $summary->total);
+        }
+
+        return implode(', ', $parts);
+    }
+
+    /**
+     * @param array<string, DebtItemDiff> $changedItems
+     */
+    private function renderDebtTable(array $changedItems, OutputInterface $output): void
+    {
+        $output->writeln('');
+        $table = new Table($output);
+        $table->setHeaders(['Status', 'Class / File', 'Baseline', 'Current', 'Delta']);
+
+        $sortedItems = array_values($changedItems);
+        usort(
+            $sortedItems,
+            static fn (DebtItemDiff $a, DebtItemDiff $b): int => [-$a->delta, $a->name] <=> [-$b->delta, $b->name],
+        );
+
+        foreach ($sortedItems as $itemDiff) {
+            $direction = $itemDiff->delta === 0 ? 0 : ($itemDiff->delta > 0 ? -1 : 1);
+            $table->addRow([
+                $this->formatDebtChangeStatus($itemDiff, $direction),
+                $itemDiff->name,
+                $itemDiff->baseline !== null ? (string) $itemDiff->baseline : '0',
+                $itemDiff->current !== null ? (string) $itemDiff->current : '0',
+                $this->formatColoredIntDelta($itemDiff->delta, lowerIsBetter: true),
+            ]);
+        }
+
+        $table->render();
+    }
+
+    private function formatDebtChangeStatus(DebtItemDiff $itemDiff, int $direction): string
+    {
+        return match ($itemDiff->type) {
+            ItemChangeType::Added => '<fg=red>NEW DEBT</>',
+            ItemChangeType::Removed => '<fg=green>CLEARED</>',
+            ItemChangeType::Modified => $this->formatChangeStatus($itemDiff->type, $direction),
+        };
     }
 
     /**
