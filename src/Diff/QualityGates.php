@@ -126,6 +126,24 @@ final readonly class QualityGates
         return $this->newFileCoverageThreshold ?? 0.0;
     }
 
+    /**
+     * @return list<string>
+     */
+    public function warnings(QualityDiff $diff): array
+    {
+        $warnings = [];
+
+        if ($this->isMissingMixedBaseline($diff)) {
+            $warnings[] = 'Skipping --max-mixed-types-increase because the baseline quality note predates mixed-type tracking.';
+        }
+
+        if ($this->isMissingDebtBaseline($diff)) {
+            $warnings[] = 'Skipping --max-debt-increase because no comparable baseline debt note was found.';
+        }
+
+        return $warnings;
+    }
+
     public function isMissingMixedBaseline(QualityDiff $diff): bool
     {
         return $this->maxMixedTypesIncrease !== null

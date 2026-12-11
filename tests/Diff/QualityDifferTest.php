@@ -325,4 +325,99 @@ final class QualityDifferTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         $negativeIncreaseGate->validate(hasClover: false, hasSource: false, hasDebt: true);
     }
+
+    public function testQualityGatesWarnings(): void
+    {
+        $gates = new QualityGates(maxMixedTypesIncrease: 0, maxDebtIncrease: 0);
+        $bucket = new TypeBucket(0, 0);
+
+        $comparableDiff = new QualityDiff(
+            types: (new TypeCoverageDiffer())->diff(
+                new TypeCoverageSummary(
+                    project: new TypeCoverageMetrics(
+                        percentage: 100.0,
+                        typed: 10,
+                        total: 10,
+                        params: $bucket,
+                        returns: $bucket,
+                        properties: $bucket,
+                        constants: $bucket,
+                        mixed: 2,
+                    ),
+                ),
+                new TypeCoverageSummary(
+                    project: new TypeCoverageMetrics(
+                        percentage: 100.0,
+                        typed: 10,
+                        total: 10,
+                        params: $bucket,
+                        returns: $bucket,
+                        properties: $bucket,
+                        constants: $bucket,
+                        mixed: 2,
+                    ),
+                ),
+            ),
+            debt: (new DebtDiffer())->diff(
+                new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 3)]),
+                new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 3)]),
+            ),
+        );
+        self::assertSame([], $gates->warnings($comparableDiff));
+
+        $missingMixedDiff = new QualityDiff(
+            types: (new TypeCoverageDiffer())->diff(
+                new TypeCoverageSummary(
+                    project: new TypeCoverageMetrics(
+                        percentage: 100.0,
+                        typed: 10,
+                        total: 10,
+                        params: $bucket,
+                        returns: $bucket,
+                        properties: $bucket,
+                        constants: $bucket,
+                        mixed: 2,
+                    ),
+                ),
+                new TypeCoverageSummary(
+                    project: new TypeCoverageMetrics(
+                        percentage: 100.0,
+                        typed: 10,
+                        total: 10,
+                        params: $bucket,
+                        returns: $bucket,
+                        properties: $bucket,
+                        constants: $bucket,
+                        mixed: null,
+                    ),
+                ),
+            ),
+        );
+        self::assertSame(
+            ['Skipping --max-mixed-types-increase because the baseline quality note predates mixed-type tracking.'],
+            $gates->warnings($missingMixedDiff),
+        );
+
+        $missingDebtDiff = new QualityDiff(
+            debt: (new DebtDiffer())->diff(
+                new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 3)]),
+            ),
+        );
+        self::assertSame(
+            ['Skipping --max-debt-increase because no comparable baseline debt note was found.'],
+            $gates->warnings($missingDebtDiff),
+        );
+
+        $missingBothDiff = new QualityDiff(
+            types: $missingMixedDiff->types,
+            debt: $missingDebtDiff->debt,
+        );
+        self::assertSame(
+            [
+                'Skipping --max-mixed-types-increase because the baseline quality note predates mixed-type tracking.',
+                'Skipping --max-debt-increase because no comparable baseline debt note was found.',
+            ],
+            $gates->warnings($missingBothDiff),
+        );
+    }
 }

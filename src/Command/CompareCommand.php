@@ -7,7 +7,6 @@ namespace Sebb\QualityNotes\Command;
 use Sebb\QualityNotes\Config\ProjectConfigLoader;
 use Sebb\QualityNotes\Diff\QualityComparator;
 use Sebb\QualityNotes\Diff\QualityDiff;
-use Sebb\QualityNotes\Diff\QualityGates;
 use Sebb\QualityNotes\Git\BaselineResolutionStrategy;
 use Sebb\QualityNotes\Git\GitNotesStorageFactoryInterface;
 use Sebb\QualityNotes\Report\CodeQualityReport;
@@ -167,7 +166,9 @@ final readonly class CompareCommand
             return Command::FAILURE;
         }
 
-        $this->emitGateWarnings($gates, $qualityDiff, $errorOutput);
+        foreach ($gates->warnings($qualityDiff) as $warning) {
+            $errorOutput->writeln(sprintf('<comment>Warning: %s</comment>', $warning));
+        }
 
         $gateFailure = $gates->evaluate($qualityDiff);
 
@@ -178,17 +179,6 @@ final readonly class CompareCommand
         }
 
         return Command::SUCCESS;
-    }
-
-    private function emitGateWarnings(QualityGates $gates, QualityDiff $qualityDiff, OutputInterface $errorOutput): void
-    {
-        if ($gates->isMissingMixedBaseline($qualityDiff)) {
-            $errorOutput->writeln('<comment>Warning: Skipping --max-mixed-types-increase because the baseline quality note predates mixed-type tracking.</comment>');
-        }
-
-        if ($gates->isMissingDebtBaseline($qualityDiff)) {
-            $errorOutput->writeln('<comment>Warning: Skipping --max-debt-increase because no comparable baseline debt note was found.</comment>');
-        }
     }
 
     private function writeReportExports(

@@ -277,7 +277,9 @@ final readonly class CiCommand
             );
         }
 
-        $this->emitGateWarnings($gates, $qualityDiff, $context->provider, $errorOutput);
+        foreach ($gates->warnings($qualityDiff) as $warning) {
+            $this->writeWarning($errorOutput, $context->provider, $warning);
+        }
 
         if ($sarif !== null) {
             $this->writeFindingReport(
@@ -514,21 +516,6 @@ final readonly class CiCommand
                 $provider,
                 sprintf('Ignoring configured report output(s) (%s) in --mode=record.', implode(', ', $ignored)),
             );
-        }
-    }
-
-    private function emitGateWarnings(
-        QualityGates $gates,
-        QualityDiff $qualityDiff,
-        CiProvider $provider,
-        OutputInterface $errorOutput,
-    ): void {
-        if ($gates->isMissingMixedBaseline($qualityDiff)) {
-            $this->writeWarning($errorOutput, $provider, 'Skipping --max-mixed-types-increase because the baseline quality note predates mixed-type tracking.');
-        }
-
-        if ($gates->isMissingDebtBaseline($qualityDiff)) {
-            $this->writeWarning($errorOutput, $provider, 'Skipping --max-debt-increase because no comparable baseline debt note was found.');
         }
     }
 
