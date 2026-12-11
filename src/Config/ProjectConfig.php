@@ -15,11 +15,13 @@ final readonly class ProjectConfig
 
     /**
      * @param ?list<string> $source
+     * @param ?list<string> $phpstanBaseline
      */
     public function __construct(
         public ?string $clover = null,
         public ?string $cloverRoot = null,
         public ?array $source = null,
+        public ?array $phpstanBaseline = null,
         public ?string $ref = null,
         public ?string $remote = null,
         public ?string $baseBranch = null,
@@ -65,6 +67,27 @@ final readonly class ProjectConfig
         return array_map(
             fn (string $entry): string => $this->resolveRelativeToBase($entry) ?? $entry,
             $this->source,
+        );
+    }
+
+    /**
+     * @param list<string> $cliBaselines
+     *
+     * @return list<string>
+     */
+    public function resolvePhpStanBaselines(array $cliBaselines): array
+    {
+        if ($cliBaselines !== []) {
+            return $cliBaselines;
+        }
+
+        if ($this->phpstanBaseline === null) {
+            return [];
+        }
+
+        return array_map(
+            fn (string $entry): string => $this->resolveRelativeToBase($entry) ?? $entry,
+            $this->phpstanBaseline,
         );
     }
 
@@ -119,6 +142,8 @@ final readonly class ProjectConfig
         ?float $newFileCoverageThreshold,
         ?int $maxMixedTypes = null,
         ?int $maxMixedTypesIncrease = null,
+        ?int $maxDebt = null,
+        ?int $maxDebtIncrease = null,
     ): QualityGates {
         return new QualityGates(
             failUnder: $failUnder ?? $this->gates->failUnder,
@@ -131,6 +156,8 @@ final readonly class ProjectConfig
             newFileCoverageThreshold: $newFileCoverageThreshold ?? $this->gates->newFileCoverageThreshold,
             maxMixedTypes: $maxMixedTypes ?? $this->gates->maxMixedTypes,
             maxMixedTypesIncrease: $maxMixedTypesIncrease ?? $this->gates->maxMixedTypesIncrease,
+            maxDebt: $maxDebt ?? $this->gates->maxDebt,
+            maxDebtIncrease: $maxDebtIncrease ?? $this->gates->maxDebtIncrease,
         );
     }
 

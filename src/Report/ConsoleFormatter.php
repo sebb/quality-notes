@@ -7,6 +7,8 @@ namespace Sebb\QualityNotes\Report;
 use Sebb\QualityNotes\Diff\ComplexityDiff;
 use Sebb\QualityNotes\Diff\ComplexityItemDiff;
 use Sebb\QualityNotes\Diff\CoverageDiff;
+use Sebb\QualityNotes\Diff\DebtDiff;
+use Sebb\QualityNotes\Diff\DebtItemDiff;
 use Sebb\QualityNotes\Diff\ItemChangeType;
 use Sebb\QualityNotes\Diff\ItemDiff;
 use Sebb\QualityNotes\Diff\QualityDiff;
@@ -22,24 +24,33 @@ final readonly class ConsoleFormatter
         $hasPreviousSection = false;
 
         if ($diff->coverage !== null) {
+            $this->separateSection($hasPreviousSection, $output);
             $this->renderCoverage($diff->coverage, $output, $newFileCoverageThreshold);
-            $hasPreviousSection = true;
         }
 
         if ($diff->complexity !== null) {
-            if ($hasPreviousSection) {
-                $output->writeln('');
-            }
+            $this->separateSection($hasPreviousSection, $output);
             $this->renderComplexity($diff->complexity, $output);
-            $hasPreviousSection = true;
         }
 
         if ($diff->types !== null) {
-            if ($hasPreviousSection) {
-                $output->writeln('');
-            }
+            $this->separateSection($hasPreviousSection, $output);
             $this->renderTypes($diff->types, $output);
         }
+
+        if ($diff->debt !== null) {
+            $this->separateSection($hasPreviousSection, $output);
+            $this->renderDebt($diff->debt, $output);
+        }
+    }
+
+    private function separateSection(bool &$hasPreviousSection, OutputInterface $output): void
+    {
+        if ($hasPreviousSection) {
+            $output->writeln('');
+        }
+
+        $hasPreviousSection = true;
     }
 
     private function renderCoverage(CoverageDiff $diff, OutputInterface $output, float $newFileCoverageThreshold = 0.0): void
@@ -356,6 +367,107 @@ final readonly class ConsoleFormatter
         }
 
         $this->renderTypesTable($diff->changedItems, $output);
+    }
+
+    private function renderDebt(DebtDiff $diff, OutputInterface $output): void
+    {
+        $toolsSuffix = $this->formatDebtToolsSuffix($diff);
+
+        if ($diff->baseline === null) {
+            $output->writeln(sprintf(
+                '<info>Baseline Debt:</info> <options=bold>%d</> (%s) — <comment>no baseline note found</comment>',
+                $diff->current->total,
+                $toolsSuffix,
+            ));
+
+            return;
+        }
+
+        $delta = $diff->projectDelta ?? 0;
+        if ($delta === 0) {
+            $output->writeln(sprintf(
+                '<info>Baseline Debt:</info> <options=bold>%d</> (<fg=gray>unchanged</> vs %s | %s)',
+                $diff->current->total,
+                $this->formatBaselineReference($diff->baselineCommit, $diff->commitsBehindTarget),
+                $toolsSuffix,
+            ));
+        } else {
+            $output->writeln(sprintf(
+                '<info>Baseline Debt:</info> %d ➔ <options=bold>%d</> (%s vs %s | %s)',
+                $diff->baseline->total,
+                $diff->current->total,
+                $this->formatColoredIntDelta($delta, lowerIsBetter: true),
+                $this->formatBaselineReference($diff->baselineCommit, $diff->commitsBehindTarget),
+                $toolsSuffix,
+            ));
+        }
+
+        if ($diff->changedItems === []) {
+            $output->writeln('No item-level baseline debt changes.');
+
+            return;
+        }
+
+        $this->renderDebtTable($diff->changedItems, $output);
+    }
+
+    private function formatDebtToolsSuffix(DebtDiff $diff): string
+    {
+        if ($diff->current->tools === []) {
+            return 'total';
+        }
+
+        $parts = [];
+        foreach ($diff->current->tools as $tool => $summary) {
+            $parts[] = sprintf('%s: %d', $tool, $summary->total);
+        }
+
+        return implode(', ', $parts);
+    }
+
+    /**
+     * @param array<string, DebtItemDiff> $changedItems
+     */
+    private function renderDebtTable(array $changedItems, OutputInterface $output): void
+    {
+        $output->writeln('');
+        $table = new Table($output);
+        $table->setHeaders(['Status', 'Class / File', 'Baseline', 'Current', 'Delta']);
+
+        $sortedItems = array_values($changedItems);
+        usort(
+            $sortedItems,
+            static fn (DebtItemDiff $a, DebtItemDiff $b): int => [-$a->delta, $a->name] <=> [-$b->delta, $b->name],
+        );
+
+        foreach ($sortedItems as $itemDiff) {
+            $table->addRow($this->buildDebtRow($itemDiff));
+        }
+
+        $table->render();
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function buildDebtRow(DebtItemDiff $itemDiff): array
+    {
+        return [
+            $this->formatDebtChangeStatus($itemDiff, 0 <=> $itemDiff->delta),
+            $itemDiff->name,
+            (string) ($itemDiff->baseline ?? 0),
+            (string) ($itemDiff->current ?? 0),
+            $this->formatColoredIntDelta($itemDiff->delta, lowerIsBetter: true),
+        ];
+    }
+
+    private function formatDebtChangeStatus(DebtItemDiff $itemDiff, int $direction): string
+    {
+        return match ($itemDiff->type) {
+            ItemChangeType::Added => '<fg=red>NEW DEBT</>',
+            ItemChangeType::Removed => '<fg=green>CLEARED</>',
+            ItemChangeType::Modified => $this->formatChangeStatus($itemDiff->type, $direction),
+        };
     }
 
     /**

@@ -6,6 +6,7 @@ namespace Sebb\QualityNotes\Report;
 
 use Sebb\QualityNotes\Complexity\ComplexitySummary;
 use Sebb\QualityNotes\Coverage\ItemMetrics;
+use Sebb\QualityNotes\Diff\DebtItemDiff;
 use Sebb\QualityNotes\Diff\ItemChangeType;
 use Sebb\QualityNotes\Diff\ItemDiff;
 use Sebb\QualityNotes\Diff\QualityDiff;
@@ -26,6 +27,7 @@ final readonly class CodeQualityFindingCollector
             ...$this->collectCrapHotspots($diff, $seedCounts, $skippedNonRelativePaths),
             ...$this->collectCoverageFindings($diff, $newFileCoverageThreshold, $seedCounts, $skippedNonRelativePaths),
             ...$this->collectTypeCoverageFindings($diff, $seedCounts, $skippedNonRelativePaths),
+            ...$this->collectDebtFindings($diff, $seedCounts, $skippedNonRelativePaths),
         ];
 
         usort($findings, static fn (CodeQualityFinding $a, CodeQualityFinding $b): int => [
@@ -371,6 +373,76 @@ final readonly class CodeQualityFindingCollector
             seed: sprintf('%s|%s|%s', $checkName, $path, $itemDiff->name),
             seedCounts: $seedCounts,
             title: 'Mixed type increase',
+            scope: CodeQualityFindingScope::DiffRegression,
+            itemKey: $itemDiff->name,
+        );
+    }
+
+    /**
+     * @param array<string, int> $seedCounts
+     *
+     * @return list<CodeQualityFinding>
+     */
+    private function collectDebtFindings(QualityDiff $diff, array &$seedCounts, int &$skippedNonRelativePaths): array
+    {
+        if ($diff->debt === null) {
+            return [];
+        }
+
+        $findings = [];
+        $checkName = 'quality-notes/baseline-debt-increase';
+
+        foreach ($diff->debt->changedItems as $itemDiff) {
+            if ($itemDiff->delta <= 0 || ($itemDiff->type !== ItemChangeType::Added && $itemDiff->type !== ItemChangeType::Modified)) {
+                continue;
+            }
+
+            $location = $diff->metadata->resolveLocation($itemDiff->name);
+            if ($location === null) {
+                continue;
+            }
+
+            $path = self::normalizeRepositoryPath($location->path);
+            if ($path === null) {
+                ++$skippedNonRelativePaths;
+                continue;
+            }
+
+            $findings[] = $this->buildDebtIncreaseFinding($itemDiff, $checkName, $path, $location->line, $seedCounts);
+        }
+
+        return $findings;
+    }
+
+    /**
+     * @param array<string, int> $seedCounts
+     */
+    private function buildDebtIncreaseFinding(
+        DebtItemDiff $itemDiff,
+        string $checkName,
+        string $path,
+        int $line,
+        array &$seedCounts,
+    ): CodeQualityFinding {
+        $description = $itemDiff->type === ItemChangeType::Added
+            ? sprintf('New baseline debt in %s: %d ignored error(s).', $itemDiff->name, $itemDiff->current ?? $itemDiff->delta)
+            : sprintf(
+                'Baseline debt in %s increased by %d (from %d to %d).',
+                $itemDiff->name,
+                $itemDiff->delta,
+                $itemDiff->baseline ?? 0,
+                $itemDiff->current ?? 0,
+            );
+
+        return $this->buildFinding(
+            description: $description,
+            checkName: $checkName,
+            severity: $itemDiff->delta >= 5 ? CodeQualitySeverity::Major : CodeQualitySeverity::Minor,
+            path: $path,
+            line: $line,
+            seed: sprintf('%s|%s|%s', $checkName, $path, $itemDiff->name),
+            seedCounts: $seedCounts,
+            title: 'Baseline debt increase',
             scope: CodeQualityFindingScope::DiffRegression,
             itemKey: $itemDiff->name,
         );

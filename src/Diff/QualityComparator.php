@@ -6,6 +6,7 @@ namespace Sebb\QualityNotes\Diff;
 
 use Sebb\QualityNotes\Complexity\ComplexitySummary;
 use Sebb\QualityNotes\Coverage\CoverageSummary;
+use Sebb\QualityNotes\Debt\DebtSummary;
 use Sebb\QualityNotes\Git\BaselineResolutionStrategy;
 use Sebb\QualityNotes\Git\GitNotesStorage;
 use Sebb\QualityNotes\Snapshot\MetricSection;
@@ -18,6 +19,7 @@ final readonly class QualityComparator
         private CoverageDiffer $differ,
         private ComplexityDiffer $complexityDiffer,
         private TypeCoverageDiffer $typeCoverageDiffer,
+        private DebtDiffer $debtDiffer,
     ) {
     }
 
@@ -32,6 +34,7 @@ final readonly class QualityComparator
             coverage: $this->compareCoverage($snapshot->coverage, $storage, $base, $strategy, $ref),
             complexity: $this->compareComplexity($snapshot->complexity, $storage, $base, $strategy, $ref),
             types: $this->compareTypes($snapshot->types, $storage, $base, $strategy, $ref),
+            debt: $this->compareDebt($snapshot->debt, $storage, $base, $strategy, $ref),
             metadata: $snapshot->metadata,
         );
     }
@@ -94,6 +97,27 @@ final readonly class QualityComparator
         return $this->typeCoverageDiffer->diff(
             current: $current,
             baseline: $baseline?->snapshot->types,
+            baselineCommit: $baseline?->commitSha,
+            commitsBehindTarget: $baseline->commitsBehindTarget ?? 0,
+        );
+    }
+
+    private function compareDebt(
+        ?DebtSummary $current,
+        GitNotesStorage $storage,
+        string $base,
+        BaselineResolutionStrategy $strategy,
+        string $ref,
+    ): ?DebtDiff {
+        if ($current === null) {
+            return null;
+        }
+
+        $baseline = $storage->resolveBaseline($base, $strategy, $ref, requiredSection: MetricSection::Debt);
+
+        return $this->debtDiffer->diff(
+            current: $current,
+            baseline: $baseline?->snapshot->debt,
             baselineCommit: $baseline?->commitSha,
             commitsBehindTarget: $baseline->commitsBehindTarget ?? 0,
         );

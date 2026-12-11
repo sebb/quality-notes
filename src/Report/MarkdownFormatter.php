@@ -10,6 +10,7 @@ use Sebb\QualityNotes\Coverage\ItemMetrics;
 use Sebb\QualityNotes\Diff\ComplexityDiff;
 use Sebb\QualityNotes\Diff\ComplexityItemDiff;
 use Sebb\QualityNotes\Diff\CoverageDiff;
+use Sebb\QualityNotes\Diff\DebtDiff;
 use Sebb\QualityNotes\Diff\ItemChangeType;
 use Sebb\QualityNotes\Diff\ItemDiff;
 use Sebb\QualityNotes\Diff\QualityDiff;
@@ -26,7 +27,7 @@ final readonly class MarkdownFormatter
 
     public function format(QualityDiff $diff, float $newFileCoverageThreshold = 0.0): string
     {
-        if ($diff->coverage !== null && $diff->complexity === null && $diff->types === null) {
+        if ($diff->coverage !== null && $diff->complexity === null && $diff->types === null && $diff->debt === null) {
             return $this->formatCoverageOnly($diff->coverage, $newFileCoverageThreshold);
         }
 
@@ -130,6 +131,10 @@ final readonly class MarkdownFormatter
             $lines[] = $this->formatTypeSummaryRow($diff->types);
         }
 
+        if ($diff->debt !== null) {
+            $lines[] = $this->formatDebtSummaryRow($diff->debt);
+        }
+
         return $lines;
     }
 
@@ -149,6 +154,7 @@ final readonly class MarkdownFormatter
         $includeCrap = $includeCoverage && array_any($rows, static fn (UnifiedItemRow $row): bool => $row->hasCrap());
         $includeComplexity = $diff->complexity !== null;
         $includeTypes = $diff->types !== null;
+        $includeDebt = $diff->debt !== null;
 
         $headers = ['Class / File'];
         if ($includeCoverage) {
@@ -163,6 +169,9 @@ final readonly class MarkdownFormatter
         if ($includeTypes) {
             $headers[] = ReportIcon::TypeCoverage->value . ' Types';
         }
+        if ($includeDebt) {
+            $headers[] = ReportIcon::Debt->value . ' Debt';
+        }
 
         $tableLines = [
             '| ' . implode(' | ', $headers) . ' |',
@@ -176,6 +185,7 @@ final readonly class MarkdownFormatter
                 $includeCrap,
                 $includeComplexity,
                 $includeTypes,
+                $includeDebt,
                 $newFileCoverageThreshold,
             );
         }
@@ -189,6 +199,7 @@ final readonly class MarkdownFormatter
         bool $includeCrap,
         bool $includeComplexity,
         bool $includeTypes,
+        bool $includeDebt,
         float $newFileCoverageThreshold,
     ): string {
         $escapedName = str_replace('|', '\|', $row->name);
@@ -210,6 +221,9 @@ final readonly class MarkdownFormatter
         }
         if ($includeTypes) {
             $cells[] = $this->formatUnifiedTypesCell($row);
+        }
+        if ($includeDebt) {
+            $cells[] = $this->formatUnifiedDebtCell($row);
         }
 
         return '| ' . implode(' | ', $cells) . ' |';
@@ -457,6 +471,30 @@ final readonly class MarkdownFormatter
         return ($mixed ?? 0) > 0 ? sprintf(', %d mixed', $mixed) : '';
     }
 
+    private function formatUnifiedDebtCell(UnifiedItemRow $row): string
+    {
+        $diff = $row->debtDiff;
+        if ($diff === null) {
+            return $row->currentDebt !== null ? (string) $row->currentDebt : '—';
+        }
+
+        if ($row->isRemovedEverywhere() && $diff->baseline !== null) {
+            return sprintf('~~%d~~', $diff->baseline);
+        }
+
+        $curr = $diff->current ?? 0;
+        if ($diff->delta === 0) {
+            return (string) $curr;
+        }
+
+        return sprintf(
+            '%d %s **%s**',
+            $curr,
+            $this->formatTrendBadge($diff->delta, lowerIsBetter: true),
+            $this->formatSignedInt($diff->delta),
+        );
+    }
+
     /**
      * @param list<string>            $lines
      * @param array<string, ItemDiff> $changedItems
@@ -570,6 +608,39 @@ final readonly class MarkdownFormatter
         $changeStr = $this->formatTypeSummaryChange($diff);
 
         return sprintf('| %s Type Coverage | %s | %s | %s |', ReportIcon::TypeCoverage->value, $baseStr, $currStr, $changeStr);
+    }
+
+    private function formatDebtSummaryRow(DebtDiff $diff): string
+    {
+        $baseStr = $diff->baseline !== null ? (string) $diff->baseline->total : '—';
+        $toolParts = [];
+        foreach ($diff->current->tools as $tool => $summary) {
+            $toolParts[] = sprintf('%s: %d', $tool, $summary->total);
+        }
+        $currStr = $toolParts !== []
+            ? sprintf('%d (%s)', $diff->current->total, implode(', ', $toolParts))
+            : (string) $diff->current->total;
+
+        $changeStr = $this->formatDebtSummaryChange($diff->projectDelta);
+
+        return sprintf('| %s Baseline Debt | %s | %s | %s |', ReportIcon::Debt->value, $baseStr, $currStr, $changeStr);
+    }
+
+    private function formatDebtSummaryChange(?int $delta): string
+    {
+        if ($delta === null) {
+            return ReportIcon::Added->value . ' No baseline';
+        }
+
+        if ($delta === 0) {
+            return $this->formatTrendBadge(0) . ' Unchanged';
+        }
+
+        return sprintf(
+            '%s **%s**',
+            $this->formatTrendBadge($delta, lowerIsBetter: true),
+            $this->formatSignedInt($delta),
+        );
     }
 
     private function formatTypeSummaryChange(TypeCoverageDiff $diff): string
@@ -802,6 +873,7 @@ final readonly class MarkdownFormatter
             'Test Coverage' => $diff->coverage,
             'Complexity' => $diff->complexity,
             'Types' => $diff->types,
+            'Baseline Debt' => $diff->debt,
         ];
 
         /** @var array<string, array{formatted: string, labels: list<string>}> $groups */

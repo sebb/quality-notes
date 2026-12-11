@@ -30,6 +30,7 @@ final readonly class RecordCommand
 
     /**
      * @param list<string> $source
+     * @param list<string> $phpstanBaseline
      */
     public function __invoke(
         OutputInterface $output,
@@ -37,6 +38,8 @@ final readonly class RecordCommand
         ?string $clover = null,
         #[Option(description: 'PHP source file or directory to analyze for complexity and type coverage (repeatable)')]
         array $source = [],
+        #[Option(description: 'Path to a PHPStan baseline NEON file to track baseline debt (repeatable)')]
+        array $phpstanBaseline = [],
         #[Option(description: 'Target commit reference to attach the quality note to', shortcut: 'c')]
         string $commit = 'HEAD',
         #[Option(description: 'Workspace root path to strip from relative file paths (defaults to current working directory)', shortcut: 'w')]
@@ -64,9 +67,10 @@ final readonly class RecordCommand
             $effectiveClover = $projectConfig->resolveClover($clover);
             $effectiveCloverRoot = $projectConfig->resolveCloverRoot($cloverRoot);
             $effectiveSource = $projectConfig->resolveSource($source);
+            $effectivePhpStanBaselines = $projectConfig->resolvePhpStanBaselines($phpstanBaseline);
             $effectiveRef = $projectConfig->resolveRef($ref);
             $effectiveRemote = $projectConfig->resolveRemote($remote);
-            $snapshot = $this->snapshotAssembler->collect($effectiveClover, $effectiveSource, $effectiveWorkspace, $effectiveCloverRoot);
+            $snapshot = $this->snapshotAssembler->collect($effectiveClover, $effectiveSource, $effectiveWorkspace, $effectiveCloverRoot, $effectivePhpStanBaselines);
         } catch (Throwable $e) {
             $output->writeln(sprintf('<error>%s</error>', $e->getMessage()));
 

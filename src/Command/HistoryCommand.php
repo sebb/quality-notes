@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sebb\QualityNotes\Command;
 
 use Sebb\QualityNotes\Config\ProjectConfigLoader;
+use Sebb\QualityNotes\Debt\DebtSummary;
 use Sebb\QualityNotes\Git\BaselineResolutionStrategy;
 use Sebb\QualityNotes\Git\GitNotesStorage;
 use Sebb\QualityNotes\Git\GitNotesStorageFactoryInterface;
@@ -74,10 +75,10 @@ final readonly class HistoryCommand
         }
 
         $entriesBySha = $this->indexEntriesBySha($entries);
-        [$hasCoverage, $hasComplexity, $hasTypes] = $this->detectVisibleSections($entries);
+        [$hasCoverage, $hasComplexity, $hasTypes, $hasDebt] = $this->detectVisibleSections($entries);
 
         $table = new Table($output);
-        $table->setHeaders($this->buildHeaders($hasCoverage, $hasComplexity, $hasTypes));
+        $table->setHeaders($this->buildHeaders($hasCoverage, $hasComplexity, $hasTypes, $hasDebt));
 
         /** @var array<string, ?QualitySnapshot> $externalBaselineCache */
         $externalBaselineCache = [];
@@ -88,6 +89,7 @@ final readonly class HistoryCommand
                 $hasCoverage,
                 $hasComplexity,
                 $hasTypes,
+                $hasDebt,
                 $entriesBySha,
                 $storage,
                 $effectiveRef,
@@ -118,37 +120,43 @@ final readonly class HistoryCommand
     /**
      * @param list<HistoryEntry> $entries
      *
-     * @return array{bool, bool, bool}
+     * @return array{bool, bool, bool, bool}
      */
     private function detectVisibleSections(array $entries): array
     {
-        $hasCoverage = false;
-        $hasComplexity = false;
-        $hasTypes = false;
+        $hasCoverage = $this->hasSectionInEntries($entries, MetricSection::Coverage);
+        $hasComplexity = $this->hasSectionInEntries($entries, MetricSection::Complexity);
+        $hasTypes = $this->hasSectionInEntries($entries, MetricSection::Types);
+        $hasDebt = $this->hasSectionInEntries($entries, MetricSection::Debt);
 
-        foreach ($entries as $entry) {
-            $hasCoverage = $hasCoverage || $entry->snapshot?->coverage !== null;
-            $hasComplexity = $hasComplexity || $entry->snapshot?->complexity !== null;
-            $hasTypes = $hasTypes || $entry->snapshot?->types !== null;
-        }
-
-        if (!$hasCoverage && !$hasComplexity && !$hasTypes) {
+        if (!$hasCoverage && !$hasComplexity && !$hasTypes && !$hasDebt) {
             $hasCoverage = true;
         }
 
-        return [$hasCoverage, $hasComplexity, $hasTypes];
+        return [$hasCoverage, $hasComplexity, $hasTypes, $hasDebt];
+    }
+
+    /**
+     * @param list<HistoryEntry> $entries
+     */
+    private function hasSectionInEntries(array $entries, MetricSection $section): bool
+    {
+        return array_any(
+            $entries,
+            static fn (HistoryEntry $entry): bool => $entry->snapshot?->hasSection($section) ?? false,
+        );
     }
 
     /**
      * @return list<string>
      */
-    private function buildHeaders(bool $hasCoverage, bool $hasComplexity, bool $hasTypes): array
+    private function buildHeaders(bool $hasCoverage, bool $hasComplexity, bool $hasTypes, bool $hasDebt): array
     {
         $headers = ['Commit', 'Date'];
 
         if ($hasCoverage) {
             $headers[] = 'Test Coverage';
-            $headers[] = $hasComplexity || $hasTypes ? 'Test Δ' : 'Delta';
+            $headers[] = $hasComplexity || $hasTypes || $hasDebt ? 'Test Δ' : 'Delta';
             $headers[] = 'Statements';
         }
         if ($hasComplexity) {
@@ -158,6 +166,10 @@ final readonly class HistoryCommand
         if ($hasTypes) {
             $headers[] = 'Types';
             $headers[] = 'Types Δ';
+        }
+        if ($hasDebt) {
+            $headers[] = 'Debt';
+            $headers[] = 'Debt Δ';
         }
 
         $headers[] = 'Subject';
@@ -176,6 +188,7 @@ final readonly class HistoryCommand
         bool $hasCoverage,
         bool $hasComplexity,
         bool $hasTypes,
+        bool $hasDebt,
         array $entriesBySha,
         GitNotesStorage $storage,
         string $ref,
@@ -196,6 +209,10 @@ final readonly class HistoryCommand
 
         if ($hasTypes) {
             array_push($row, ...$this->buildTypesCells($entry, $entriesBySha, $storage, $ref, $externalBaselineCache));
+        }
+
+        if ($hasDebt) {
+            array_push($row, ...$this->buildDebtCells($entry, $entriesBySha, $storage, $ref, $externalBaselineCache));
         }
 
         $row[] = $entry->subject;
@@ -293,6 +310,54 @@ final readonly class HistoryCommand
             sprintf('<options=bold>%.2f%%</>%s', $types->project->percentage, $mixedSuffix),
             $deltaStr,
         ];
+    }
+
+    /**
+     * @param array<string, HistoryEntry>     $entriesBySha
+     * @param array<string, ?QualitySnapshot> $externalBaselineCache
+     *
+     * @return list<string>
+     */
+    private function buildDebtCells(
+        HistoryEntry $entry,
+        array $entriesBySha,
+        GitNotesStorage $storage,
+        string $ref,
+        array &$externalBaselineCache,
+    ): array {
+        $debt = $entry->snapshot?->debt;
+        if ($debt === null) {
+            return ['<fg=gray>N/A</>', '<fg=gray>-</>'];
+        }
+
+        $prevDebt = $this->findPreviousSnapshot($entry, $entriesBySha, $storage, $ref, MetricSection::Debt, $externalBaselineCache)?->debt;
+        $delta = $this->calculateDebtDelta($debt, $prevDebt);
+        $deltaStr = $delta !== null
+            ? $this->formatIntDelta($delta, lowerIsBetter: true)
+            : '<fg=gray>-</>';
+
+        return [
+            sprintf('<options=bold>%d</>', $debt->total),
+            $deltaStr,
+        ];
+    }
+
+    private function calculateDebtDelta(DebtSummary $current, ?DebtSummary $previous): ?int
+    {
+        if ($previous === null) {
+            return null;
+        }
+
+        if ($current->tools === [] && $previous->tools === []) {
+            return $current->total - $previous->total;
+        }
+
+        $matchedTools = array_intersect_key($previous->tools, $current->tools);
+        if ($matchedTools === []) {
+            return null;
+        }
+
+        return $current->total - (new DebtSummary(tools: $matchedTools))->total;
     }
 
     /**

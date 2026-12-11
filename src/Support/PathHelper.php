@@ -10,4 +10,66 @@ final readonly class PathHelper
     {
         return str_starts_with($path, '/') || preg_match('/^[a-zA-Z]:[\/\\\\]/', $path) === 1;
     }
+
+    /**
+     * Lexically normalize slashes, "." and ".." segments without requiring the path to exist on disk.
+     */
+    public static function normalizePath(string $path): string
+    {
+        [$prefix, $relative] = self::extractRootPrefix(str_replace('\\', '/', $path));
+
+        $segments = [];
+        foreach (explode('/', $relative) as $segment) {
+            self::applySegment($segments, $segment, $prefix !== '');
+        }
+
+        $joined = implode('/', $segments);
+        if ($prefix !== '') {
+            return $prefix . $joined;
+        }
+
+        return $joined !== '' ? $joined : '.';
+    }
+
+    /**
+     * @return array{string, string}
+     */
+    private static function extractRootPrefix(string $posix): array
+    {
+        if (preg_match('/^([a-zA-Z]:)\/(.*)$/', $posix, $matches) === 1) {
+            return [$matches[1] . '/', $matches[2]];
+        }
+
+        if (str_starts_with($posix, '/')) {
+            return ['/', ltrim($posix, '/')];
+        }
+
+        return ['', $posix];
+    }
+
+    /**
+     * @param list<string> $segments
+     */
+    private static function applySegment(array &$segments, string $segment, bool $isAbsolute): void
+    {
+        if ($segment === '' || $segment === '.') {
+            return;
+        }
+
+        if ($segment !== '..') {
+            $segments[] = $segment;
+
+            return;
+        }
+
+        if ($segments !== [] && end($segments) !== '..') {
+            array_pop($segments);
+
+            return;
+        }
+
+        if (!$isAbsolute) {
+            $segments[] = '..';
+        }
+    }
 }

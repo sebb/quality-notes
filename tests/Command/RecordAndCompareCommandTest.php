@@ -1153,4 +1153,108 @@ PHP);
         </coverage>
         XML;
     }
+
+    public function testRecordAndComparePhpStanBaselineDebtAndGates(): void
+    {
+        mkdir($this->git->repoDir . '/src', 0777, true);
+        file_put_contents($this->git->repoDir . '/src/Alpha.php', "<?php\nfinal class Alpha {}\n");
+        $baseline1 = $this->git->repoDir . '/phpstan-baseline.neon';
+        $baseline2 = $this->git->repoDir . '/phpstan-extra.neon';
+        file_put_contents($baseline1, "parameters:\n    ignoreErrors:\n        - { message: '#a#', count: 2, path: src/Alpha.php }\n");
+        file_put_contents($baseline2, "parameters:\n    ignoreErrors:\n        - { message: '#b#', count: 1, path: src/Beta.php }\n");
+
+        $clover = $this->git->repoDir . '/coverage.xml';
+        file_put_contents($clover, $this->buildCloverXml(10, 8));
+
+        $this->git->runGit(['add', '.']);
+        $this->git->runGit(['commit', '-m', 'Initial commit with phpstan baseline']);
+        $this->git->runGit(['push', '-u', 'origin', 'main']);
+
+        $storage = TestContainerFactory::createStorage($this->git->repoDir);
+        $recordTester = TestContainerFactory::createCommandTester('record', $storage);
+
+        // Missing baseline file fails fast
+        self::assertSame(Command::FAILURE, $recordTester->execute([
+            '--phpstan-baseline' => [$this->git->repoDir . '/missing.neon'],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+        ]));
+        self::assertStringContainsString('does not exist or is not readable', $recordTester->getDisplay());
+
+        // Record coverage first, then record repeatable phpstan baselines on the same commit (merges cleanly)
+        self::assertSame(Command::SUCCESS, $recordTester->execute([
+            '--clover' => $clover,
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+        ]));
+        self::assertSame(Command::SUCCESS, $recordTester->execute([
+            '--phpstan-baseline' => [$baseline1, $baseline2],
+            '--workspace' => $this->git->repoDir,
+            '--push' => true,
+        ]));
+        self::assertStringContainsString('debt 3 (phpstan: 3)', $recordTester->getDisplay());
+
+        $merged = $storage->readNote('HEAD');
+        self::assertNotNull($merged?->coverage);
+        self::assertNotNull($merged->debt);
+        self::assertSame(3, $merged->debt->total);
+
+        // Feature branch increases debt
+        $this->git->runGit(['checkout', '-b', 'feat/more-debt']);
+        file_put_contents($baseline1, "parameters:\n    ignoreErrors:\n        - { message: '#a#', count: 4, path: src/Alpha.php }\n        - { message: '#c#', count: 1, path: src/NewFile.php }\n");
+
+        $compareTester = TestContainerFactory::createCommandTester('compare', $storage);
+
+        // Missing baseline file fails fast on compare
+        self::assertSame(Command::FAILURE, $compareTester->execute([
+            '--phpstan-baseline' => [$this->git->repoDir . '/missing.neon'],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+        ]));
+        self::assertStringContainsString('does not exist or is not readable', $compareTester->getDisplay());
+
+        // Passing comparison (console + markdown + json)
+        self::assertSame(Command::SUCCESS, $compareTester->execute([
+            '--phpstan-baseline' => [$baseline1, $baseline2],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+            '--max-debt' => '6',
+            '--max-debt-increase' => '3',
+        ]));
+        self::assertStringContainsString('Baseline Debt: 3 ➔ 6 (+3', $compareTester->getDisplay());
+
+        self::assertSame(Command::SUCCESS, $compareTester->execute([
+            '--phpstan-baseline' => [$baseline1, $baseline2],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+            '--format' => 'markdown',
+        ]));
+        self::assertStringContainsString('| 🧱 Baseline Debt | 3 | 6 (phpstan: 6) | 🔴 **+3** |', $compareTester->getDisplay());
+
+        // Failing --max-debt-increase gate
+        self::assertSame(Command::FAILURE, $compareTester->execute([
+            '--phpstan-baseline' => [$baseline1, $baseline2],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+            '--max-debt-increase' => '1',
+        ]));
+        self::assertStringContainsString('Baseline debt increased by 3', $compareTester->getDisplay());
+
+        // Base note without debt emits visible warning when --max-debt-increase is configured
+        $this->git->runGit(['checkout', '-b', 'feat/no-debt-base', 'main']);
+        $this->git->runGit(['notes', '--ref=quality', 'remove', 'main']);
+        self::assertSame(Command::SUCCESS, $recordTester->execute([
+            '--clover' => $clover,
+            '--commit' => 'main',
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+        ]));
+        self::assertSame(Command::SUCCESS, $compareTester->execute([
+            '--phpstan-baseline' => [$baseline1],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+            '--max-debt-increase' => '0',
+        ]));
+        self::assertStringContainsString('Skipping --max-debt-increase because no comparable baseline debt note was found.', $compareTester->getDisplay());
+    }
 }

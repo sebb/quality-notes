@@ -13,6 +13,8 @@ use Sebb\QualityNotes\Complexity\ComplexityProjectMetrics;
 use Sebb\QualityNotes\Complexity\ComplexitySummary;
 use Sebb\QualityNotes\Coverage\CoverageSummary;
 use Sebb\QualityNotes\Coverage\ItemMetrics;
+use Sebb\QualityNotes\Debt\DebtSummary;
+use Sebb\QualityNotes\Debt\ToolDebtSummary;
 use Sebb\QualityNotes\Serializer\QualitySerializer;
 use Sebb\QualityNotes\Snapshot\MetricSection;
 use Sebb\QualityNotes\Snapshot\QualitySnapshot;
@@ -273,11 +275,16 @@ final class QualitySnapshotTest extends TestCase
             constants: new TypeBucket(0, 0),
         ));
 
+        $debt = new DebtSummary(tools: [
+            'phpstan' => new ToolDebtSummary(total: 3, items: ['src/Foo.php' => 3]),
+        ]);
+
         foreach (MetricSection::cases() as $section) {
             $single = match ($section) {
                 MetricSection::Coverage => new QualitySnapshot(coverage: $coverage),
                 MetricSection::Complexity => new QualitySnapshot(complexity: $complexity),
                 MetricSection::Types => new QualitySnapshot(types: $types),
+                MetricSection::Debt => new QualitySnapshot(debt: $debt),
             };
 
             self::assertTrue($single->hasSection($section));
@@ -352,5 +359,53 @@ final class QualitySnapshotTest extends TestCase
         self::assertNull($legacySnapshot->types->project->params->mixed);
         self::assertNull($legacySnapshot->types->items['App\Legacy']->mixed);
         self::assertStringNotContainsString('"mixed"', $serializer->serializeSnapshot($legacySnapshot));
+    }
+
+    public function testDebtSectionRoundTripsMergesAndFormatsSummary(): void
+    {
+        $serializer = QualitySerializer::createDefault();
+
+        $phpstanSnapshot = new QualitySnapshot(
+            debt: new DebtSummary(tools: [
+                'phpstan' => new ToolDebtSummary(total: 5, items: ['src/Bar.php' => 2, 'src/Foo.php' => 3]),
+            ]),
+        );
+
+        $json = $serializer->serializeSnapshot($phpstanSnapshot);
+        self::assertStringContainsString('"debt"', $json);
+        self::assertStringContainsString('"phpstan"', $json);
+
+        $roundTripped = $serializer->deserializeSnapshot($json);
+        self::assertSame([], $roundTripped->extra);
+        self::assertNotNull($roundTripped->debt);
+        self::assertSame(5, $roundTripped->debt->total);
+        self::assertSame(['src/Bar.php' => 2, 'src/Foo.php' => 3], $roundTripped->debt->tools['phpstan']->items);
+
+        $psalmSnapshot = new QualitySnapshot(
+            debt: new DebtSummary(tools: [
+                'psalm' => new ToolDebtSummary(total: 4, items: ['src/Baz.php' => 4]),
+            ]),
+        );
+
+        $merged = $roundTripped->merge($psalmSnapshot);
+        self::assertNotNull($merged->debt);
+        self::assertSame(9, $merged->debt->total);
+        self::assertSame(['phpstan', 'psalm'], array_keys($merged->debt->tools));
+        self::assertSame('debt 9 (phpstan: 5, psalm: 4)', $merged->formatSummary());
+
+        // Re-recording phpstan replaces phpstan while preserving psalm
+        $updatedPhpStan = new QualitySnapshot(
+            debt: new DebtSummary(tools: [
+                'phpstan' => new ToolDebtSummary(total: 2, items: ['src/Foo.php' => 2]),
+            ]),
+        );
+        $reMerged = $merged->merge($updatedPhpStan);
+        self::assertNotNull($reMerged->debt);
+        self::assertSame(6, $reMerged->debt->total);
+        self::assertSame(2, $reMerged->debt->tools['phpstan']->total);
+        self::assertSame(4, $reMerged->debt->tools['psalm']->total);
+
+        $emptyToolsDebt = new QualitySnapshot(debt: new DebtSummary());
+        self::assertSame('debt 0', $emptyToolsDebt->formatSummary());
     }
 }

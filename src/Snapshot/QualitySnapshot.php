@@ -7,6 +7,7 @@ namespace Sebb\QualityNotes\Snapshot;
 use RuntimeException;
 use Sebb\QualityNotes\Complexity\ComplexitySummary;
 use Sebb\QualityNotes\Coverage\CoverageSummary;
+use Sebb\QualityNotes\Debt\DebtSummary;
 use Sebb\QualityNotes\Types\TypeCoverageSummary;
 use Symfony\Component\Serializer\Attribute\Ignore;
 
@@ -22,6 +23,7 @@ final readonly class QualitySnapshot
         public ?CoverageSummary $coverage = null,
         public ?ComplexitySummary $complexity = null,
         public ?TypeCoverageSummary $types = null,
+        public ?DebtSummary $debt = null,
         #[Ignore]
         public array $extra = [],
         #[Ignore]
@@ -35,6 +37,7 @@ final readonly class QualitySnapshot
             MetricSection::Coverage => $this->coverage !== null,
             MetricSection::Complexity => $this->complexity !== null,
             MetricSection::Types => $this->types !== null,
+            MetricSection::Debt => $this->debt !== null,
         };
     }
 
@@ -45,6 +48,7 @@ final readonly class QualitySnapshot
             && $this->coverage === null
             && $this->complexity === null
             && $this->types === null
+            && $this->debt === null
             && $this->extra === [];
     }
 
@@ -59,19 +63,11 @@ final readonly class QualitySnapshot
         }
 
         if ($this->complexity !== null && $this->types !== null) {
-            $mixedSuffix = ($this->types->project->mixed ?? 0) > 0
-                ? sprintf(', %d mixed', $this->types->project->mixed)
-                : '';
+            $details[] = $this->formatAstSummary($this->complexity, $this->types);
+        }
 
-            $details[] = sprintf(
-                'cognitive max %d / avg %.2f, types %.2f%% (%d/%d%s)',
-                $this->complexity->project->cognitive->max,
-                $this->complexity->project->cognitive->avg,
-                $this->types->project->percentage,
-                $this->types->project->typed,
-                $this->types->project->total,
-                $mixedSuffix,
-            );
+        if ($this->debt !== null) {
+            $details[] = $this->formatDebtSummary($this->debt);
         }
 
         return implode('; ', $details);
@@ -79,21 +75,69 @@ final readonly class QualitySnapshot
 
     public function merge(self $incoming): self
     {
-        if (
-            $this->version < 1
-            || $this->version > self::CURRENT_VERSION
-            || $incoming->version < 1
-            || $incoming->version > self::CURRENT_VERSION
-        ) {
-            throw new RuntimeException(sprintf('Cannot merge quality note with unsupported schema version (existing: %d, incoming: %d, supported: 1..%d).', $this->version, $incoming->version, self::CURRENT_VERSION));
-        }
+        $this->assertMergeable($incoming);
 
         return new self(
             version: max($this->version, $incoming->version),
             coverage: $incoming->coverage ?? $this->coverage,
             complexity: $incoming->complexity ?? $this->complexity,
             types: $incoming->types ?? $this->types,
+            debt: $this->mergeDebt($incoming->debt),
             extra: array_replace($this->extra, $incoming->extra),
         );
+    }
+
+    private function assertMergeable(self $incoming): void
+    {
+        $minVersion = 1;
+        $maxVersion = self::CURRENT_VERSION;
+        $valid = $this->version >= $minVersion
+            && $this->version <= $maxVersion
+            && $incoming->version >= $minVersion
+            && $incoming->version <= $maxVersion;
+
+        if (!$valid) {
+            throw new RuntimeException(sprintf('Cannot merge quality note with unsupported schema version (existing: %d, incoming: %d, supported: 1..%d).', $this->version, $incoming->version, self::CURRENT_VERSION));
+        }
+    }
+
+    private function mergeDebt(?DebtSummary $incoming): ?DebtSummary
+    {
+        if ($this->debt === null || $incoming === null) {
+            return $incoming ?? $this->debt;
+        }
+
+        return $this->debt->merge($incoming);
+    }
+
+    private function formatAstSummary(ComplexitySummary $complexity, TypeCoverageSummary $types): string
+    {
+        $mixedSuffix = ($types->project->mixed ?? 0) > 0
+            ? sprintf(', %d mixed', $types->project->mixed)
+            : '';
+
+        return sprintf(
+            'cognitive max %d / avg %.2f, types %.2f%% (%d/%d%s)',
+            $complexity->project->cognitive->max,
+            $complexity->project->cognitive->avg,
+            $types->project->percentage,
+            $types->project->typed,
+            $types->project->total,
+            $mixedSuffix,
+        );
+    }
+
+    private function formatDebtSummary(DebtSummary $debt): string
+    {
+        if ($debt->tools === []) {
+            return sprintf('debt %d', $debt->total);
+        }
+
+        $toolParts = [];
+        foreach ($debt->tools as $tool => $summary) {
+            $toolParts[] = sprintf('%s: %d', $tool, $summary->total);
+        }
+
+        return sprintf('debt %d (%s)', $debt->total, implode(', ', $toolParts));
     }
 }

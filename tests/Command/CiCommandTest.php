@@ -1426,4 +1426,76 @@ SH;
         self::assertLessThan($annotationWarningPos, $sarifWarningPos);
         self::assertLessThan($annotationPos, $sarifWarningPos);
     }
+
+    public function testCiPhpStanBaselineEmitsFindingsAnnotationsAndEnforcesGates(): void
+    {
+        mkdir($this->git->repoDir . '/src', 0777, true);
+        file_put_contents($this->git->repoDir . '/src/Alpha.php', "<?php\nfinal class Alpha {}\n");
+        $baselinePath = $this->git->repoDir . '/phpstan-baseline.neon';
+        file_put_contents($baselinePath, "parameters:\n    ignoreErrors:\n        - { message: '#a#', count: 2, path: src/Alpha.php }\n");
+        $this->git->runGit(['add', '.']);
+        $this->git->runGit(['commit', '-m', 'Initial commit']);
+        $this->git->runGit(['push', '-u', 'origin', 'main']);
+
+        $storage = TestContainerFactory::createStorage($this->git->repoDir);
+        self::assertSame(Command::SUCCESS, TestContainerFactory::createCommandTester('record', $storage)->execute([
+            '--phpstan-baseline' => [$baselinePath],
+            '--workspace' => $this->git->repoDir,
+            '--push' => true,
+        ]));
+
+        $this->git->runGit(['checkout', '-b', 'feat/debt-ci']);
+        file_put_contents($baselinePath, "parameters:\n    ignoreErrors:\n        - { message: '#a#', count: 4, path: src/Alpha.php }\n        - { message: '#b#', count: 5, path: src/NewLegacy.php }\n");
+
+        $glPath = $this->git->repoDir . '/gl-code-quality.json';
+        $this->setEnv([
+            'GITHUB_ACTIONS' => 'true',
+            'GITHUB_BASE_REF' => 'main',
+            'GITHUB_EVENT_NAME' => 'pull_request',
+        ]);
+
+        $ciTester = TestContainerFactory::createCommandTester('ci', $storage);
+        $exitCode = $ciTester->execute([
+            '--phpstan-baseline' => [$baselinePath],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+            '--gitlab-codequality' => $glPath,
+            '--github-annotations' => true,
+            '--max-debt-increase' => '0',
+        ], ['capture_stderr_separately' => true]);
+
+        self::assertSame(Command::FAILURE, $exitCode);
+        self::assertStringContainsString('Baseline debt increased by 7', $ciTester->getErrorOutput());
+        self::assertStringContainsString('::warning file=src/Alpha.php,line=1,title=Baseline debt increase::', $ciTester->getDisplay());
+        self::assertStringContainsString('::warning file=src/NewLegacy.php,line=1,title=Baseline debt increase::', $ciTester->getDisplay());
+
+        $glJson = file_get_contents($glPath);
+        self::assertIsString($glJson);
+        self::assertStringContainsString('quality-notes/baseline-debt-increase', $glJson);
+
+        // Missing baseline fails fast in ci
+        self::assertSame(Command::FAILURE, $ciTester->execute([
+            '--phpstan-baseline' => [$this->git->repoDir . '/missing.neon'],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+        ]));
+        self::assertStringContainsString('does not exist or is not readable', $ciTester->getDisplay());
+
+        // Disjoint tool in base note triggers visible GitHub ::warning:: for --max-debt-increase
+        $storage->recordNote(new \Sebb\QualityNotes\Snapshot\QualitySnapshot(
+            debt: new \Sebb\QualityNotes\Debt\DebtSummary(tools: ['psalm' => new \Sebb\QualityNotes\Debt\ToolDebtSummary(total: 3)]),
+        ), 'main');
+        $this->git->runGit(['notes', '--ref=quality', 'add', '-f', '-m', json_encode([
+            'version' => 1,
+            'debt' => ['total' => 3, 'tools' => ['psalm' => ['total' => 3, 'items' => []]]],
+        ], JSON_THROW_ON_ERROR), 'main']);
+
+        self::assertSame(Command::SUCCESS, $ciTester->execute([
+            '--phpstan-baseline' => [$baselinePath],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+            '--max-debt-increase' => '0',
+        ], ['capture_stderr_separately' => true]));
+        self::assertStringContainsString('::warning::Skipping --max-debt-increase because no comparable baseline debt note was found.', $ciTester->getErrorOutput());
+    }
 }

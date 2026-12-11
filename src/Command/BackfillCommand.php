@@ -6,6 +6,8 @@ namespace Sebb\QualityNotes\Command;
 
 use InvalidArgumentException;
 use Sebb\QualityNotes\Config\ProjectConfigLoader;
+use Sebb\QualityNotes\Debt\DebtSummary;
+use Sebb\QualityNotes\Debt\PhpStanBaselineParser;
 use Sebb\QualityNotes\Git\GitNotesStorage;
 use Sebb\QualityNotes\Git\GitNotesStorageFactoryInterface;
 use Sebb\QualityNotes\Git\HistoryEntry;
@@ -32,11 +34,13 @@ final readonly class BackfillCommand
         private SnapshotAssembler $snapshotAssembler,
         private GitNotesStorageFactoryInterface $storageFactory,
         private ProjectConfigLoader $configLoader,
+        private PhpStanBaselineParser $phpStanBaselineParser,
     ) {
     }
 
     /**
      * @param list<string> $source
+     * @param list<string> $phpstanBaseline
      */
     public function __invoke(
         OutputInterface $output,
@@ -48,6 +52,8 @@ final readonly class BackfillCommand
         ?string $branch = null,
         #[Option(description: 'PHP source file or directory to analyze for complexity and type coverage without running tests (repeatable)')]
         array $source = [],
+        #[Option(description: 'Path to a PHPStan baseline NEON file to track baseline debt without running tests (repeatable)')]
+        array $phpstanBaseline = [],
         #[Option(description: 'Shell command to generate the Clover XML file in the worktree (defaults to PHPUnit when --source is not used)', shortcut: 'c')]
         ?string $command = null,
         #[Option(description: 'Relative path to the Clover XML file generated inside the worktree (default: "coverage.xml")')]
@@ -71,15 +77,18 @@ final readonly class BackfillCommand
         try {
             $projectConfig = $this->configLoader->load($config, $repositoryRoot);
             $effectiveSource = $projectConfig->resolveSource($source);
+            $effectivePhpStanBaselines = $projectConfig->resolvePhpStanBaselines($phpstanBaseline);
             $effectiveClover = $projectConfig->resolveBackfillClover($clover);
             $effectiveRef = $projectConfig->resolveRef($ref);
             $effectiveRemote = $projectConfig->resolveRemote($remote);
-            $runCoverage = $effectiveSource === [] || $command !== null;
-            $coverageCommand = $command ?? self::DEFAULT_COVERAGE_COMMAND;
             $runAst = $effectiveSource !== [];
+            $runDebt = $effectivePhpStanBaselines !== [];
+            $runCoverage = (!$runAst && !$runDebt) || $command !== null;
+            $coverageCommand = $command ?? self::DEFAULT_COVERAGE_COMMAND;
 
             $target = HistoryTarget::resolve($range, $branch, $limit);
             $normalizedSources = $runAst ? $this->normalizeSourcePaths($effectiveSource, $repositoryRoot) : [];
+            $normalizedBaselines = $runDebt ? $this->normalizeSourcePaths($effectivePhpStanBaselines, $repositoryRoot) : [];
 
             if ($fetch) {
                 $storage->fetchNotes($effectiveRef, $effectiveRemote);
@@ -98,35 +107,75 @@ final readonly class BackfillCommand
             return Command::SUCCESS;
         }
 
-        $targets = $this->selectTargets($entries, $force, $runCoverage, $runAst);
-        $recordedCount = 0;
-
-        if ($targets === []) {
-            $output->writeln('<info>All inspected commits already have quality notes.</info>');
-        } else {
-            foreach ($targets as $entry) {
-                if ($this->backfillCommit(
-                    $entry,
-                    $storage,
-                    $repositoryRoot,
-                    $runCoverage,
-                    $coverageCommand,
-                    $effectiveClover,
-                    $runAst,
-                    $normalizedSources,
-                    $effectiveRef,
-                    $output,
-                )) {
-                    ++$recordedCount;
-                }
-            }
-        }
+        $targets = $this->selectTargets($entries, $force, $runCoverage, $runAst, $runDebt);
+        $recordedCount = $this->processTargets(
+            $targets,
+            $storage,
+            $repositoryRoot,
+            $runCoverage,
+            $coverageCommand,
+            $effectiveClover,
+            $runAst,
+            $normalizedSources,
+            $runDebt,
+            $normalizedBaselines,
+            $effectiveRef,
+            $output,
+        );
 
         if ($push && ($recordedCount > 0 || $targets === [])) {
             return $this->pushBackfilledNotes($storage, $effectiveRef, $effectiveRemote, $output);
         }
 
         return Command::SUCCESS;
+    }
+
+    /**
+     * @param list<HistoryEntry> $targets
+     * @param list<string>       $normalizedSources
+     * @param list<string>       $normalizedBaselines
+     */
+    private function processTargets(
+        array $targets,
+        GitNotesStorage $storage,
+        string $repositoryRoot,
+        bool $runCoverage,
+        string $coverageCommand,
+        string $clover,
+        bool $runAst,
+        array $normalizedSources,
+        bool $runDebt,
+        array $normalizedBaselines,
+        string $ref,
+        OutputInterface $output,
+    ): int {
+        if ($targets === []) {
+            $output->writeln('<info>All inspected commits already have quality notes.</info>');
+
+            return 0;
+        }
+
+        $recordedCount = 0;
+        foreach ($targets as $entry) {
+            if ($this->backfillCommit(
+                $entry,
+                $storage,
+                $repositoryRoot,
+                $runCoverage,
+                $coverageCommand,
+                $clover,
+                $runAst,
+                $normalizedSources,
+                $runDebt,
+                $normalizedBaselines,
+                $ref,
+                $output,
+            )) {
+                ++$recordedCount;
+            }
+        }
+
+        return $recordedCount;
     }
 
     private function pushBackfilledNotes(GitNotesStorage $storage, string $ref, string $remote, OutputInterface $output): int
@@ -148,15 +197,15 @@ final readonly class BackfillCommand
      *
      * @return list<HistoryEntry>
      */
-    private function selectTargets(array $entries, bool $force, bool $runCoverage, bool $runAst): array
+    private function selectTargets(array $entries, bool $force, bool $runCoverage, bool $runAst, bool $runDebt): array
     {
         return array_reverse(array_values(array_filter(
             $entries,
-            fn (HistoryEntry $entry): bool => $this->needsBackfill($entry, $force, $runCoverage, $runAst),
+            fn (HistoryEntry $entry): bool => $this->needsBackfill($entry, $force, $runCoverage, $runAst, $runDebt),
         )));
     }
 
-    private function needsBackfill(HistoryEntry $entry, bool $force, bool $runCoverage, bool $runAst): bool
+    private function needsBackfill(HistoryEntry $entry, bool $force, bool $runCoverage, bool $runAst, bool $runDebt): bool
     {
         if ($force || $entry->snapshot === null) {
             return true;
@@ -166,11 +215,16 @@ final readonly class BackfillCommand
             return true;
         }
 
-        return $runAst && (!$entry->snapshot->hasSection(MetricSection::Complexity) || !$entry->snapshot->hasSection(MetricSection::Types));
+        if ($runAst && (!$entry->snapshot->hasSection(MetricSection::Complexity) || !$entry->snapshot->hasSection(MetricSection::Types))) {
+            return true;
+        }
+
+        return $runDebt && !isset($entry->snapshot->debt?->tools[$this->phpStanBaselineParser->toolSlug()]);
     }
 
     /**
      * @param list<string> $normalizedSources
+     * @param list<string> $normalizedBaselines
      */
     private function backfillCommit(
         HistoryEntry $entry,
@@ -181,40 +235,39 @@ final readonly class BackfillCommand
         string $clover,
         bool $runAst,
         array $normalizedSources,
+        bool $runDebt,
+        array $normalizedBaselines,
         string $ref,
         OutputInterface $output,
     ): bool {
+        if (!$runCoverage && !$runAst) {
+            return $this->backfillDebtOnlyCommit($entry, $storage, $normalizedBaselines, $ref, $output);
+        }
+
         $worktreeDir = sys_get_temp_dir() . '/quality-notes-worktree-' . bin2hex(random_bytes(6));
 
         try {
             $storage->addWorktree($worktreeDir, $entry->commitSha);
 
-            $cloverPath = $runCoverage
-                ? $this->generateWorktreeClover($repositoryRoot, $worktreeDir, $coverageCommand, $clover)
-                : null;
-            if ($runCoverage && $cloverPath === null) {
-                $output->writeln(sprintf(
-                    '<comment>Skipping %s (%s): test command failed or "%s" was not generated.</comment>',
-                    $entry->shortSha,
-                    $entry->subject,
-                    $clover,
-                ));
+            $snapshot = $this->collectWorktreeSnapshot(
+                $entry,
+                $storage,
+                $repositoryRoot,
+                $worktreeDir,
+                $runCoverage,
+                $coverageCommand,
+                $clover,
+                $runAst,
+                $normalizedSources,
+                $runDebt,
+                $normalizedBaselines,
+                $output,
+            );
 
+            if ($snapshot === null) {
                 return false;
             }
 
-            $existingSources = $runAst ? $this->resolveWorktreeSources($normalizedSources, $worktreeDir) : [];
-            if ($runAst && $existingSources === [] && !$runCoverage) {
-                $output->writeln(sprintf(
-                    '<comment>Skipping %s (%s): none of the specified source paths exist at this commit.</comment>',
-                    $entry->shortSha,
-                    $entry->subject,
-                ));
-
-                return false;
-            }
-
-            $snapshot = $this->snapshotAssembler->collect($cloverPath, $existingSources, $worktreeDir);
             $storage->recordNote($snapshot, $entry->commitSha, $ref);
 
             $output->writeln(sprintf(
@@ -232,6 +285,151 @@ final readonly class BackfillCommand
         } finally {
             $storage->removeWorktree($worktreeDir);
         }
+    }
+
+    /**
+     * @param list<string> $normalizedSources
+     * @param list<string> $normalizedBaselines
+     */
+    private function collectWorktreeSnapshot(
+        HistoryEntry $entry,
+        GitNotesStorage $storage,
+        string $repositoryRoot,
+        string $worktreeDir,
+        bool $runCoverage,
+        string $coverageCommand,
+        string $clover,
+        bool $runAst,
+        array $normalizedSources,
+        bool $runDebt,
+        array $normalizedBaselines,
+        OutputInterface $output,
+    ): ?QualitySnapshot {
+        $cloverPath = $runCoverage
+            ? $this->generateWorktreeClover($repositoryRoot, $worktreeDir, $coverageCommand, $clover)
+            : null;
+        if ($runCoverage && $cloverPath === null) {
+            $output->writeln(sprintf(
+                '<comment>Skipping %s (%s): test command failed or "%s" was not generated.</comment>',
+                $entry->shortSha,
+                $entry->subject,
+                $clover,
+            ));
+
+            return null;
+        }
+
+        $existingSources = $runAst ? $this->resolveWorktreeSources($normalizedSources, $worktreeDir) : [];
+        $debtSummary = $runDebt ? $this->collectDebtFromGit($storage, $entry->commitSha, $normalizedBaselines) : null;
+
+        if ($this->shouldSkipMissingSourcesCommit($runAst, $runCoverage, $existingSources, $debtSummary)) {
+            $output->writeln(sprintf(
+                '<comment>Skipping %s (%s): none of the specified source paths exist at this commit.</comment>',
+                $entry->shortSha,
+                $entry->subject,
+            ));
+
+            return null;
+        }
+
+        return $this->buildWorktreeSnapshot($cloverPath, $existingSources, $worktreeDir, $debtSummary);
+    }
+
+    /**
+     * @param list<string> $existingSources
+     */
+    private function shouldSkipMissingSourcesCommit(
+        bool $runAst,
+        bool $runCoverage,
+        array $existingSources,
+        ?DebtSummary $debtSummary,
+    ): bool {
+        return $runAst && $existingSources === [] && !$runCoverage && $debtSummary === null;
+    }
+
+    /**
+     * @param list<string> $existingSources
+     */
+    private function buildWorktreeSnapshot(
+        ?string $cloverPath,
+        array $existingSources,
+        string $worktreeDir,
+        ?DebtSummary $debtSummary,
+    ): QualitySnapshot {
+        $snapshot = ($cloverPath !== null || $existingSources !== [])
+            ? $this->snapshotAssembler->collect($cloverPath, $existingSources, $worktreeDir)
+            : new QualitySnapshot();
+
+        return $debtSummary !== null
+            ? $snapshot->merge(new QualitySnapshot(debt: $debtSummary))
+            : $snapshot;
+    }
+
+    /**
+     * @param list<string> $normalizedBaselines
+     */
+    private function backfillDebtOnlyCommit(
+        HistoryEntry $entry,
+        GitNotesStorage $storage,
+        array $normalizedBaselines,
+        string $ref,
+        OutputInterface $output,
+    ): bool {
+        try {
+            $debtSummary = $this->collectDebtFromGit($storage, $entry->commitSha, $normalizedBaselines);
+            if ($debtSummary === null) {
+                $output->writeln(sprintf(
+                    '<comment>Skipping %s (%s): none of the specified baseline files exist at this commit.</comment>',
+                    $entry->shortSha,
+                    $entry->subject,
+                ));
+
+                return false;
+            }
+
+            $snapshot = new QualitySnapshot(debt: $debtSummary);
+            $storage->recordNote($snapshot, $entry->commitSha, $ref);
+
+            $output->writeln(sprintf(
+                '<info>Recorded quality note on</info> <comment>%s</comment> <info>(%s): %s.</info>',
+                $entry->shortSha,
+                $entry->subject,
+                $this->formatRecordedSummary($snapshot),
+            ));
+
+            return true;
+        } catch (Throwable $e) {
+            $output->writeln(sprintf('<comment>Skipping %s (%s): %s</comment>', $entry->shortSha, $entry->subject, $e->getMessage()));
+
+            return false;
+        }
+    }
+
+    /**
+     * @param list<string> $normalizedBaselines
+     */
+    private function collectDebtFromGit(GitNotesStorage $storage, string $commitSha, array $normalizedBaselines): ?DebtSummary
+    {
+        $combined = null;
+        $includeLoader = static fn (string $relativePath): ?string => $storage->readFileAtCommit($commitSha, $relativePath);
+
+        foreach ($normalizedBaselines as $baselinePath) {
+            $content = $storage->readFileAtCommit($commitSha, $baselinePath);
+            if ($content === null) {
+                continue;
+            }
+
+            $parsed = $this->phpStanBaselineParser->parseContent($content, $baselinePath, $includeLoader);
+            $combined = $combined === null ? $parsed : $combined->add($parsed);
+        }
+
+        if ($combined === null) {
+            return null;
+        }
+
+        return new DebtSummary(tools: [
+            $this->phpStanBaselineParser->toolSlug() => $combined,
+        ]);
     }
 
     private function generateWorktreeClover(
@@ -287,6 +485,10 @@ final readonly class BackfillCommand
                 $snapshot->types->project->percentage,
                 $mixedSuffix,
             );
+        }
+
+        if ($snapshot->debt !== null) {
+            $details[] = sprintf('debt %d', $snapshot->debt->total);
         }
 
         return implode('; ', $details);

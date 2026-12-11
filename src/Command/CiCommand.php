@@ -65,6 +65,7 @@ final readonly class CiCommand
 
     /**
      * @param list<string> $source
+     * @param list<string> $phpstanBaseline
      */
     public function __invoke(
         OutputInterface $output,
@@ -72,6 +73,8 @@ final readonly class CiCommand
         ?string $clover = null,
         #[Option(description: 'PHP source file or directory to analyze for complexity and type coverage (repeatable)')]
         array $source = [],
+        #[Option(description: 'Path to a PHPStan baseline NEON file to track baseline debt (repeatable)')]
+        array $phpstanBaseline = [],
         #[Option(description: 'CI execution mode: "auto", "compare", or "record"')]
         CiMode $mode = CiMode::Auto,
         #[Option(description: 'CI provider: "auto", "gitlab", "github", or "generic"')]
@@ -120,6 +123,10 @@ final readonly class CiCommand
         ?int $maxMixedTypes = null,
         #[Option(description: 'Fail (exit code 1) if explicit mixed type declarations increase by more than this amount compared to baseline')]
         ?int $maxMixedTypesIncrease = null,
+        #[Option(description: 'Fail (exit code 1) if total baseline debt exceeds this threshold')]
+        ?int $maxDebt = null,
+        #[Option(description: 'Fail (exit code 1) if total baseline debt increases by more than this amount compared to baseline')]
+        ?int $maxDebtIncrease = null,
         #[Option(description: 'Fail (exit code 1) if max CRAP index exceeds this threshold')]
         ?float $maxCrap = null,
         #[Option(description: 'Highlight newly added files with coverage below this percentage (default: 0, flags 0% files)')]
@@ -136,6 +143,7 @@ final readonly class CiCommand
             $effectiveClover = $projectConfig->resolveClover($clover);
             $effectiveCloverRoot = $projectConfig->resolveCloverRoot($cloverRoot);
             $effectiveSource = $projectConfig->resolveSource($source);
+            $effectivePhpStanBaselines = $projectConfig->resolvePhpStanBaselines($phpstanBaseline);
             $effectiveRemote = $projectConfig->resolveRemote($remote);
             $effectiveBaseBranch = $projectConfig->resolveBaseBranch($baseBranch);
             $effectiveStrategy = $projectConfig->resolveStrategy($strategy);
@@ -154,11 +162,13 @@ final readonly class CiCommand
                 newFileCoverageThreshold: $newFileCoverageThreshold,
                 maxMixedTypes: $maxMixedTypes,
                 maxMixedTypesIncrease: $maxMixedTypesIncrease,
+                maxDebt: $maxDebt,
+                maxDebtIncrease: $maxDebtIncrease,
             );
             if ($shouldCompare) {
-                $gates->validate($effectiveClover !== null, $effectiveSource !== []);
+                $gates->validate($effectiveClover !== null, $effectiveSource !== [], $effectivePhpStanBaselines !== []);
             }
-            $snapshot = $this->snapshotAssembler->collect($effectiveClover, $effectiveSource, $effectiveWorkspace, $effectiveCloverRoot);
+            $snapshot = $this->snapshotAssembler->collect($effectiveClover, $effectiveSource, $effectiveWorkspace, $effectiveCloverRoot, $effectivePhpStanBaselines);
         } catch (Throwable $e) {
             $errorOutput->writeln(sprintf('<error>%s</error>', $e->getMessage()));
 
@@ -267,8 +277,8 @@ final readonly class CiCommand
             );
         }
 
-        if ($gates->isMissingMixedBaseline($qualityDiff)) {
-            $this->writeWarning($errorOutput, $context->provider, 'Skipping --max-mixed-types-increase because the baseline quality note predates mixed-type tracking.');
+        foreach ($gates->warnings($qualityDiff) as $warning) {
+            $this->writeWarning($errorOutput, $context->provider, $warning);
         }
 
         if ($sarif !== null) {

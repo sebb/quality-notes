@@ -32,6 +32,10 @@ spec:
       type: string
       default: ''
       description: 'PHP source files or directories for complexity and type coverage analysis (comma- or newline-separated)'
+    phpstan_baseline:
+      type: string
+      default: ''
+      description: 'PHPStan baseline NEON file paths for baseline debt tracking (comma- or newline-separated)'
     config:
       type: string
       default: ''
@@ -76,6 +80,14 @@ spec:
       type: string
       default: ''
       description: 'Maximum allowed increase in explicit mixed type declarations vs baseline (optional)'
+    max_debt:
+      type: string
+      default: ''
+      description: 'Maximum allowed total baseline debt (optional)'
+    max_debt_increase:
+      type: string
+      default: ''
+      description: 'Maximum allowed increase in total baseline debt vs baseline (optional)'
     max_crap:
       type: string
       default: ''
@@ -126,6 +138,7 @@ $[[ inputs.job_name ]]:
     QN_CLOVER_FILE: $[[ inputs.clover_file ]]
     QN_CLOVER_ROOT: $[[ inputs.clover_root ]]
     QN_SOURCE: $[[ inputs.source ]]
+    QN_PHPSTAN_BASELINE: $[[ inputs.phpstan_baseline ]]
     QN_CONFIG: $[[ inputs.config ]]
     QN_BASE_BRANCH: $[[ inputs.base_branch ]]
     QN_STRATEGY: $[[ inputs.strategy ]]
@@ -137,6 +150,8 @@ $[[ inputs.job_name ]]:
     QN_MAX_TYPE_COVERAGE_DROP: $[[ inputs.max_type_coverage_drop ]]
     QN_MAX_MIXED_TYPES: $[[ inputs.max_mixed_types ]]
     QN_MAX_MIXED_TYPES_INCREASE: $[[ inputs.max_mixed_types_increase ]]
+    QN_MAX_DEBT: $[[ inputs.max_debt ]]
+    QN_MAX_DEBT_INCREASE: $[[ inputs.max_debt_increase ]]
     QN_MAX_CRAP: $[[ inputs.max_crap ]]
     QN_NEW_FILE_COVERAGE_THRESHOLD: $[[ inputs.new_file_coverage_threshold ]]
     QN_REF: $[[ inputs.ref ]]
@@ -194,6 +209,22 @@ $[[ inputs.job_name ]]:
         IFS=$OLD_IFS
       fi
 
+      if [ -n "${QN_PHPSTAN_BASELINE:-}" ]; then
+        NL=$(printf '\nx')
+        NL=${NL%x}
+        OLD_IFS=$IFS
+        IFS=",${NL}"
+        set -f
+        for baseline_path in $QN_PHPSTAN_BASELINE; do
+          baseline_path=$(printf '%s' "$baseline_path" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          if [ -n "$baseline_path" ]; then
+            set -- "$@" --phpstan-baseline="$baseline_path"
+          fi
+        done
+        set +f
+        IFS=$OLD_IFS
+      fi
+
       if [ "${QN_PUSH:-true}" = "true" ]; then
         set -- "$@" --push
       else
@@ -242,6 +273,14 @@ $[[ inputs.job_name ]]:
 
       if [ -n "${QN_MAX_MIXED_TYPES_INCREASE:-}" ]; then
         set -- "$@" --max-mixed-types-increase="$QN_MAX_MIXED_TYPES_INCREASE"
+      fi
+
+      if [ -n "${QN_MAX_DEBT:-}" ]; then
+        set -- "$@" --max-debt="$QN_MAX_DEBT"
+      fi
+
+      if [ -n "${QN_MAX_DEBT_INCREASE:-}" ]; then
+        set -- "$@" --max-debt-increase="$QN_MAX_DEBT_INCREASE"
       fi
 
       if [ -n "${QN_MAX_CRAP:-}" ]; then

@@ -26,7 +26,7 @@ use Symfony\Component\Serializer\SerializerInterface;
 final readonly class QualitySerializer
 {
     private const int JSON_OPTIONS = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION;
-    private const array KNOWN_SNAPSHOT_KEYS = ['version', 'coverage', 'complexity', 'types'];
+    private const array KNOWN_SNAPSHOT_KEYS = ['version', 'coverage', 'complexity', 'types', 'debt'];
 
     public function __construct(
         private SerializerInterface $serializer,
@@ -99,6 +99,7 @@ final readonly class QualitySerializer
             coverage: $snapshot->coverage,
             complexity: $snapshot->complexity,
             types: $snapshot->types,
+            debt: $snapshot->debt,
             extra: $extra,
         );
     }

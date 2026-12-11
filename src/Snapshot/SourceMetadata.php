@@ -33,10 +33,12 @@ final readonly class SourceMetadata
             return $this->itemLocations[$itemKey];
         }
 
-        if (str_ends_with($itemKey, '.php') && !str_contains($itemKey, '\\')) {
-            return new ItemLocation($itemKey, 1);
-        }
+        return self::isFilePathKey($itemKey) ? new ItemLocation($itemKey, 1) : null;
+    }
 
-        return null;
+    private static function isFilePathKey(string $itemKey): bool
+    {
+        return !str_contains($itemKey, '\\')
+            && (str_ends_with($itemKey, '.php') || str_contains($itemKey, '/'));
     }
 }

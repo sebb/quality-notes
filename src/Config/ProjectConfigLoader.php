@@ -21,6 +21,7 @@ final readonly class ProjectConfigLoader
         'clover',
         'cloverRoot',
         'source',
+        'phpstanBaseline',
         'ref',
         'remote',
         'baseBranch',
@@ -43,6 +44,8 @@ final readonly class ProjectConfigLoader
         'newFileCoverageThreshold',
         'maxMixedTypes',
         'maxMixedTypesIncrease',
+        'maxDebt',
+        'maxDebtIncrease',
     ];
 
     public function loadForStorage(
@@ -77,16 +80,17 @@ final readonly class ProjectConfigLoader
         $realPath = realpath($configPath);
 
         return new ProjectConfig(
-            clover: $this->parseNullableString($data['clover'] ?? null, 'clover', $configPath),
+            clover: $this->parseOptionalString($data, 'clover', $configPath),
             cloverRoot: $this->parseNullableAbsolutePath($data['cloverRoot'] ?? null, 'cloverRoot', $configPath),
             source: $this->parseSource($data['source'] ?? null, $configPath),
-            ref: $this->parseNullableString($data['ref'] ?? null, 'ref', $configPath),
-            remote: $this->parseNullableString($data['remote'] ?? null, 'remote', $configPath),
-            baseBranch: $this->parseNullableString($data['baseBranch'] ?? null, 'baseBranch', $configPath),
+            phpstanBaseline: $this->parseStringOrStringList($data, 'phpstanBaseline', $configPath),
+            ref: $this->parseOptionalString($data, 'ref', $configPath),
+            remote: $this->parseOptionalString($data, 'remote', $configPath),
+            baseBranch: $this->parseOptionalString($data, 'baseBranch', $configPath),
             strategy: $this->parseStrategy($data['strategy'] ?? null, $configPath),
-            gitlabCodequality: $this->parseNullableString($data['gitlabCodequality'] ?? null, 'gitlabCodequality', $configPath),
-            sarif: $this->parseNullableString($data['sarif'] ?? null, 'sarif', $configPath),
-            markdownOut: $this->parseNullableString($data['markdownOut'] ?? null, 'markdownOut', $configPath),
+            gitlabCodequality: $this->parseOptionalString($data, 'gitlabCodequality', $configPath),
+            sarif: $this->parseOptionalString($data, 'sarif', $configPath),
+            markdownOut: $this->parseOptionalString($data, 'markdownOut', $configPath),
             gates: $gates,
             baseDirectory: dirname($realPath !== false ? $realPath : $configPath),
         );
@@ -173,6 +177,14 @@ final readonly class ProjectConfigLoader
     }
 
     /**
+     * @param array<mixed, mixed> $data
+     */
+    private function parseOptionalString(array $data, string $key, string $configPath): ?string
+    {
+        return $this->parseNullableString($data[$key] ?? null, $key, $configPath);
+    }
+
+    /**
      * @return ?list<string>
      */
     private function parseSource(mixed $value, string $configPath): ?array
@@ -185,15 +197,52 @@ final readonly class ProjectConfigLoader
             throw new InvalidArgumentException(sprintf('Configuration key "source" in "%s" must be a non-empty array of strings.', $configPath));
         }
 
-        $sources = [];
-        foreach ($value as $entry) {
-            if (!is_string($entry) || trim($entry) === '') {
-                throw new InvalidArgumentException(sprintf('Configuration key "source" in "%s" must contain only non-empty strings.', $configPath));
-            }
-            $sources[] = $entry;
+        return $this->parseNonEmptyStringList($value, 'source', $configPath);
+    }
+
+    /**
+     * @param array<mixed, mixed> $data
+     *
+     * @return ?list<string>
+     */
+    private function parseStringOrStringList(array $data, string $key, string $configPath): ?array
+    {
+        $value = $data[$key] ?? null;
+        if ($value === null) {
+            return null;
         }
 
-        return $sources;
+        if (is_string($value)) {
+            if (trim($value) === '') {
+                throw new InvalidArgumentException(sprintf('Configuration key "%s" in "%s" must be a non-empty string or a non-empty array of strings.', $key, $configPath));
+            }
+
+            return [$value];
+        }
+
+        if (!is_array($value) || $value === [] || !array_is_list($value)) {
+            throw new InvalidArgumentException(sprintf('Configuration key "%s" in "%s" must be a non-empty string or a non-empty array of strings.', $key, $configPath));
+        }
+
+        return $this->parseNonEmptyStringList($value, $key, $configPath);
+    }
+
+    /**
+     * @param list<mixed> $values
+     *
+     * @return list<string>
+     */
+    private function parseNonEmptyStringList(array $values, string $key, string $configPath): array
+    {
+        $entries = [];
+        foreach ($values as $entry) {
+            if (!is_string($entry) || trim($entry) === '') {
+                throw new InvalidArgumentException(sprintf('Configuration key "%s" in "%s" must contain only non-empty strings.', $key, $configPath));
+            }
+            $entries[] = $entry;
+        }
+
+        return $entries;
     }
 
     private function parseStrategy(mixed $value, string $configPath): ?BaselineResolutionStrategy
@@ -231,6 +280,8 @@ final readonly class ProjectConfigLoader
             newFileCoverageThreshold: $this->parsePercentage($vars['newFileCoverageThreshold'] ?? null, 'gates.newFileCoverageThreshold', $configPath),
             maxMixedTypes: $this->parseNonNegativeInt($vars['maxMixedTypes'] ?? null, 'gates.maxMixedTypes', $configPath),
             maxMixedTypesIncrease: $this->parseNonNegativeInt($vars['maxMixedTypesIncrease'] ?? null, 'gates.maxMixedTypesIncrease', $configPath),
+            maxDebt: $this->parseNonNegativeInt($vars['maxDebt'] ?? null, 'gates.maxDebt', $configPath),
+            maxDebtIncrease: $this->parseNonNegativeInt($vars['maxDebtIncrease'] ?? null, 'gates.maxDebtIncrease', $configPath),
         );
     }
 
