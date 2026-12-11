@@ -41,7 +41,7 @@ final readonly class QualityGates
         }
 
         if (!$hasDebt && $this->hasDebtGate()) {
-            throw new InvalidArgumentException('Baseline debt quality gates (--max-debt, --max-debt-increase) require a baseline option (e.g. --phpstan-baseline or --psalm-baseline).');
+            throw new InvalidArgumentException('Baseline debt quality gates (--max-debt, --max-debt-increase) require a baseline option (e.g. --phpstan-baseline, --psalm-baseline, or --deptrac-baseline).');
         }
     }
 

@@ -31,6 +31,10 @@ inputs:
     description: 'Psalm baseline XML file paths for baseline debt tracking (comma- or newline-separated)'
     required: false
     default: ''
+  deptrac-baseline:
+    description: 'Deptrac baseline YAML file paths for baseline debt tracking (comma- or newline-separated)'
+    required: false
+    default: ''
   config:
     description: 'Path to a quality-notes JSON configuration file (optional)'
     required: false
@@ -150,6 +154,7 @@ runs:
         SOURCE_INPUT: ${{ inputs.source }}
         PHPSTAN_BASELINE_INPUT: ${{ inputs.phpstan-baseline }}
         PSALM_BASELINE_INPUT: ${{ inputs.psalm-baseline }}
+        DEPTRAC_BASELINE_INPUT: ${{ inputs.deptrac-baseline }}
         CONFIG_FILE: ${{ inputs.config }}
         BASE_BRANCH: ${{ inputs.base-branch }}
         STRATEGY: ${{ inputs.strategy }}
@@ -242,6 +247,19 @@ runs:
             baseline_path="${baseline_path%"${baseline_path##*[![:space:]]}"}"
             if [ -n "$baseline_path" ]; then
               ARGS+=(--psalm-baseline="$baseline_path")
+            fi
+          done
+        fi
+
+        if [ -n "$DEPTRAC_BASELINE_INPUT" ]; then
+          set -f
+          IFS=$',\n' read -r -d '' -a RAW_DEPTRAC_BASELINES < <(printf '%s\0' "$DEPTRAC_BASELINE_INPUT") || true
+          set +f
+          for baseline_path in "${RAW_DEPTRAC_BASELINES[@]}"; do
+            baseline_path="${baseline_path#"${baseline_path%%[![:space:]]*}"}"
+            baseline_path="${baseline_path%"${baseline_path##*[![:space:]]}"}"
+            if [ -n "$baseline_path" ]; then
+              ARGS+=(--deptrac-baseline="$baseline_path")
             fi
           done
         fi

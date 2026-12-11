@@ -1,0 +1,133 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Sebb\QualityNotes\Tests\Debt;
+
+use InvalidArgumentException;
+use PHPUnit\Framework\TestCase;
+use Sebb\QualityNotes\Debt\DeptracBaselineParser;
+use Symfony\Component\Process\Process;
+
+final class DeptracBaselineParserTest extends TestCase
+{
+    private string $tempDir;
+
+    protected function setUp(): void
+    {
+        $this->tempDir = sys_get_temp_dir() . '/quality-notes-deptrac-' . bin2hex(random_bytes(6));
+        mkdir($this->tempDir, 0777, true);
+    }
+
+    protected function tearDown(): void
+    {
+        if (is_dir($this->tempDir)) {
+            (new Process(['rm', '-rf', $this->tempDir]))->run();
+        }
+    }
+
+    public function testToolSlugIsDeptrac(): void
+    {
+        self::assertSame('deptrac', (new DeptracBaselineParser())->toolSlug());
+    }
+
+    public function testParsesDeptracV2AndLegacyV1BaselinesAndNormalizesFqcnKeys(): void
+    {
+        $v2Path = $this->tempDir . '/deptrac.baseline.yaml';
+        $v2Yaml = <<<'YAML'
+            parameters:
+              paths:
+                - ./src
+            deptrac:
+              skip_violations:
+                \App\Controller\OrderController:
+                  - App\Infrastructure\Db
+                  - App\Infrastructure\Mailer
+                App\Controller\OrderController:
+                  - App\Infrastructure\Cache
+                App\Domain\EmptyList: []
+                App\Domain\NullTargets: null
+            YAML;
+        file_put_contents($v2Path, $v2Yaml);
+
+        $v2Summary = (new DeptracBaselineParser())->parseFile($v2Path);
+
+        self::assertSame(3, $v2Summary->total);
+        self::assertSame([
+            'App\Controller\OrderController' => 3,
+        ], $v2Summary->items);
+
+        $v1Yaml = <<<'YAML'
+            parameters:
+              skip_violations:
+                \App\Legacy\Service:
+                  - App\Legacy\Helper
+                App\Legacy\Worker:
+                  - App\Legacy\RepoA
+                  - App\Legacy\RepoB
+            YAML;
+
+        $v1Summary = (new DeptracBaselineParser())->parseContent($v1Yaml, 'deptrac-baseline.yaml');
+
+        self::assertSame(3, $v1Summary->total);
+        self::assertSame([
+            'App\Legacy\Service' => 1,
+            'App\Legacy\Worker' => 2,
+        ], $v1Summary->items);
+    }
+
+    public function testStripsUtf8BomAndHandlesEmptyOrCommentOnlyYaml(): void
+    {
+        $parser = new DeptracBaselineParser();
+
+        $emptySummary = $parser->parseContent("\xEF\xBB\xBF# empty baseline\n", 'deptrac.baseline.yaml');
+        self::assertSame(0, $emptySummary->total);
+        self::assertSame([], $emptySummary->items);
+
+        $noViolations = $parser->parseContent("deptrac:\n  skip_violations: []\n", 'deptrac.baseline.yaml');
+        self::assertSame(0, $noViolations->total);
+        self::assertSame([], $noViolations->items);
+    }
+
+    public function testThrowsWhenFileIsMissingOrDirectory(): void
+    {
+        $parser = new DeptracBaselineParser();
+
+        try {
+            $parser->parseFile($this->tempDir . '/missing.yaml');
+            self::fail('Expected InvalidArgumentException for missing file.');
+        } catch (InvalidArgumentException $e) {
+            self::assertStringContainsString('does not exist or is not readable', $e->getMessage());
+        }
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('does not exist or is not readable');
+        $parser->parseFile($this->tempDir);
+    }
+
+    public function testThrowsOnMalformedYamlOrInvalidStructure(): void
+    {
+        $parser = new DeptracBaselineParser();
+
+        $cases = [
+            ["deptrac:\n  skip_violations: [unclosed\n", 'Invalid YAML in Deptrac baseline'],
+            ["\"scalar\"\n", 'must decode to a YAML map'],
+            ["deptrac: invalid\n", 'must have a "deptrac" map'],
+            ["parameters: invalid\n", 'must have a "parameters" map'],
+            ["deptrac:\n  skip_violations: invalid\n", 'must have a "skip_violations" map'],
+            ["deptrac:\n  skip_violations:\n    0:\n      - App\\Bar\n", 'Invalid originating class key'],
+            ["deptrac:\n  skip_violations:\n    '\\\\':\n      - App\\Bar\n", 'Invalid originating class key'],
+            ["deptrac:\n  skip_violations:\n    App\\Foo: invalid\n", 'Invalid target dependency list'],
+            ["deptrac:\n  skip_violations:\n    App\\Foo:\n      - ''\n", 'Invalid target dependency entry'],
+        ];
+
+        foreach ($cases as [$yaml, $expectedMessage]) {
+            try {
+                $parser->parseContent($yaml, 'deptrac.baseline.yaml');
+                self::fail(sprintf('Expected InvalidArgumentException containing "%s".', $expectedMessage));
+            } catch (InvalidArgumentException $e) {
+                self::assertStringContainsString($expectedMessage, $e->getMessage());
+            }
+        }
+    }
+}

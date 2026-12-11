@@ -1327,4 +1327,64 @@ PHP);
         ]));
         self::assertStringContainsString('Baseline debt increased by 2', $compareTester->getDisplay());
     }
+
+    public function testRecordAndCompareDeptracBaselineAndMultiToolMerging(): void
+    {
+        mkdir($this->git->repoDir . '/src', 0777, true);
+        file_put_contents($this->git->repoDir . '/src/Alpha.php', "<?php\nnamespace App;\nfinal class Alpha {}\n");
+        $deptracBaseline = $this->git->repoDir . '/deptrac.baseline.yaml';
+        $phpstanBaseline = $this->git->repoDir . '/phpstan-baseline.neon';
+
+        file_put_contents($deptracBaseline, "deptrac:\n  skip_violations:\n    App\\Alpha:\n      - App\\Beta\n");
+        file_put_contents($phpstanBaseline, "parameters:\n    ignoreErrors:\n        - { message: '#a#', count: 2, path: src/Alpha.php }\n");
+
+        $this->git->runGit(['add', '.']);
+        $this->git->runGit(['commit', '-m', 'Initial commit']);
+
+        $storage = TestContainerFactory::createStorage($this->git->repoDir);
+        $recordTester = TestContainerFactory::createCommandTester('record', $storage);
+        $compareTester = TestContainerFactory::createCommandTester('compare', $storage);
+
+        // Missing Deptrac baseline fails fast
+        self::assertSame(Command::FAILURE, $recordTester->execute([
+            '--deptrac-baseline' => [$this->git->repoDir . '/missing-deptrac.yaml'],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+        ]));
+        self::assertStringContainsString('does not exist or is not readable', $recordTester->getDisplay());
+
+        // Merge PHPStan + Deptrac on the same commit
+        self::assertSame(Command::SUCCESS, $recordTester->execute([
+            '--phpstan-baseline' => [$phpstanBaseline],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+        ]));
+        self::assertSame(Command::SUCCESS, $recordTester->execute([
+            '--deptrac-baseline' => [$deptracBaseline],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+        ]));
+
+        $mainNote = $storage->readNote('HEAD');
+        self::assertNotNull($mainNote?->debt);
+        self::assertSame(3, $mainNote->debt->total);
+        self::assertSame(['deptrac', 'phpstan'], array_keys($mainNote->debt->tools));
+
+        $this->git->runGit(['checkout', '-b', 'feat/deptrac-debt']);
+        file_put_contents($deptracBaseline, "deptrac:\n  skip_violations:\n    App\\Alpha:\n      - App\\Beta\n      - App\\Gamma\n");
+
+        self::assertSame(Command::SUCCESS, $compareTester->execute([
+            '--phpstan-baseline' => [$phpstanBaseline],
+            '--deptrac-baseline' => [$deptracBaseline],
+            '--source' => [$this->git->repoDir . '/src'],
+            '--base' => 'main',
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+            '--format' => 'markdown',
+            '--max-debt' => '4',
+            '--max-debt-increase' => '1',
+        ]));
+        self::assertStringContainsString('| 🧱 Baseline Debt | 3 | 4 (deptrac: 2, phpstan: 2) | 🔴 **+1** |', $compareTester->getDisplay());
+        self::assertStringContainsString('| `App\\Alpha` |', $compareTester->getDisplay());
+    }
 }

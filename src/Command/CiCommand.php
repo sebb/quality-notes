@@ -67,6 +67,7 @@ final readonly class CiCommand
      * @param list<string> $source
      * @param list<string> $phpstanBaseline
      * @param list<string> $psalmBaseline
+     * @param list<string> $deptracBaseline
      */
     public function __invoke(
         OutputInterface $output,
@@ -78,6 +79,8 @@ final readonly class CiCommand
         array $phpstanBaseline = [],
         #[Option(description: 'Path to a Psalm baseline XML file to track baseline debt (repeatable)')]
         array $psalmBaseline = [],
+        #[Option(description: 'Path to a Deptrac baseline YAML file to track baseline debt (repeatable)')]
+        array $deptracBaseline = [],
         #[Option(description: 'CI execution mode: "auto", "compare", or "record"')]
         CiMode $mode = CiMode::Auto,
         #[Option(description: 'CI provider: "auto", "gitlab", "github", or "generic"')]
@@ -149,6 +152,7 @@ final readonly class CiCommand
             $effectiveBaselines = $projectConfig->resolveBaselines([
                 'phpstan' => $phpstanBaseline,
                 'psalm' => $psalmBaseline,
+                'deptrac' => $deptracBaseline,
             ]);
             $effectiveRemote = $projectConfig->resolveRemote($remote);
             $effectiveBaseBranch = $projectConfig->resolveBaseBranch($baseBranch);

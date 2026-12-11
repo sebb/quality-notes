@@ -58,7 +58,7 @@ final readonly class SnapshotAssembler
         ?string $cloverRoot,
     ): void {
         if ($clover === null && $source === [] && !$this->hasBaselines($baselinesByTool)) {
-            throw new InvalidArgumentException('No metric inputs provided. Specify at least one collector option (e.g. --clover=coverage.xml, --source=src, --phpstan-baseline=phpstan-baseline.neon, or --psalm-baseline=psalm-baseline.xml).');
+            throw new InvalidArgumentException('No metric inputs provided. Specify at least one collector option (e.g. --clover=coverage.xml, --source=src, --phpstan-baseline=phpstan-baseline.neon, --psalm-baseline=psalm-baseline.xml, or --deptrac-baseline=deptrac.baseline.yaml).');
         }
 
         if ($cloverRoot !== null && !PathHelper::isAbsolute($cloverRoot)) {

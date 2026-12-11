@@ -247,12 +247,27 @@ final class ProjectConfigLoaderTest extends TestCase
 
         file_put_contents($this->tempDir . '/' . ProjectConfig::DEFAULT_FILENAME, json_encode([
             'psalmBaseline' => ['psalm-a.xml', 'sub/psalm-b.xml'],
+            'deptracBaseline' => 'deptrac.baseline.yaml',
         ], JSON_THROW_ON_ERROR));
 
         $psalmListConfig = (new ProjectConfigLoader())->load(workspaceRoot: $this->tempDir);
         self::assertSame([
+            'deptrac' => [$realBase . '/deptrac.baseline.yaml'],
             'psalm' => [$realBase . '/psalm-a.xml', $realBase . '/sub/psalm-b.xml'],
         ], $psalmListConfig->resolveBaselines([]));
+        self::assertSame([
+            'deptrac' => ['override-deptrac.yaml'],
+            'psalm' => [$realBase . '/psalm-a.xml', $realBase . '/sub/psalm-b.xml'],
+        ], $psalmListConfig->resolveBaselines(['deptrac' => ['override-deptrac.yaml']]));
+
+        file_put_contents($this->tempDir . '/' . ProjectConfig::DEFAULT_FILENAME, json_encode([
+            'deptracBaseline' => ['dep-a.yaml', 'sub/dep-b.yaml'],
+        ], JSON_THROW_ON_ERROR));
+
+        $deptracListConfig = (new ProjectConfigLoader())->load(workspaceRoot: $this->tempDir);
+        self::assertSame([
+            'deptrac' => [$realBase . '/dep-a.yaml', $realBase . '/sub/dep-b.yaml'],
+        ], $deptracListConfig->resolveBaselines([]));
     }
 
     public function testThrowsForUnknownTopLevelKey(): void
@@ -316,6 +331,9 @@ final class ProjectConfigLoaderTest extends TestCase
         yield 'empty psalmBaseline string' => ['{"psalmBaseline": ""}', 'must be a non-empty string or a non-empty array of strings'];
         yield 'empty psalmBaseline array' => ['{"psalmBaseline": []}', 'must be a non-empty string or a non-empty array of strings'];
         yield 'empty psalmBaseline entry' => ['{"psalmBaseline": [""]}', 'must contain only non-empty strings'];
+        yield 'empty deptracBaseline string' => ['{"deptracBaseline": ""}', 'must be a non-empty string or a non-empty array of strings'];
+        yield 'empty deptracBaseline array' => ['{"deptracBaseline": []}', 'must be a non-empty string or a non-empty array of strings'];
+        yield 'empty deptracBaseline entry' => ['{"deptracBaseline": [""]}', 'must contain only non-empty strings'];
         yield 'negative maxDebt' => ['{"gates": {"maxDebt": -1}}', 'must be a non-negative integer'];
         yield 'negative maxDebtIncrease' => ['{"gates": {"maxDebtIncrease": -1}}', 'must be a non-negative integer'];
         yield 'float cognitive complexity' => ['{"gates": {"maxCognitiveComplexity": 15.5}}', 'must be a non-negative integer'];

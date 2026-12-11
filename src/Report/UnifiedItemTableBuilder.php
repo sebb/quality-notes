@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sebb\QualityNotes\Report;
 
 use Sebb\QualityNotes\Diff\DebtItemDiff;
+use Sebb\QualityNotes\Diff\ItemChangeType;
 use Sebb\QualityNotes\Diff\QualityDiff;
 use Sebb\QualityNotes\Snapshot\SourceMetadata;
 use Sebb\QualityNotes\Support\PathHelper;
@@ -28,12 +29,14 @@ final readonly class UnifiedItemTableBuilder
         }
 
         $currentDebtItems = $diff->debt?->current->combinedItems() ?? [];
+        $baselineDebtItems = $diff->debt?->baseline?->combinedItems() ?? [];
         $changedDebtItems = $diff->debt->changedItems ?? [];
 
         $rows = [];
         foreach ($names as $name) {
-            $debtKey = $this->resolveDebtKeyForRow($name, $diff->metadata, $pathToItemKeys, $changedDebtItems, $currentDebtItems);
-            $rows[] = $this->buildRow($name, $diff, $debtKey, $changedDebtItems, $currentDebtItems);
+            $debtKeys = $this->resolveDebtKeysForRow($name, $diff->metadata, $pathToItemKeys, $changedDebtItems, $currentDebtItems);
+            [$debtDiff, $currentDebt] = $this->resolveRowDebt($name, $debtKeys, $changedDebtItems, $currentDebtItems, $baselineDebtItems);
+            $rows[] = $this->buildRow($name, $diff, $debtDiff, $currentDebt);
         }
 
         usort(
@@ -57,16 +60,11 @@ final readonly class UnifiedItemTableBuilder
         )));
     }
 
-    /**
-     * @param array<string, DebtItemDiff> $changedDebtItems
-     * @param array<string, int>          $currentDebtItems
-     */
     private function buildRow(
         string $name,
         QualityDiff $diff,
-        ?string $debtKey,
-        array $changedDebtItems,
-        array $currentDebtItems,
+        ?DebtItemDiff $debtDiff,
+        ?int $currentDebt,
     ): UnifiedItemRow {
         return new UnifiedItemRow(
             name: $name,
@@ -76,8 +74,8 @@ final readonly class UnifiedItemTableBuilder
             currentComplexity: $diff->complexity->current->items[$name] ?? null,
             typesDiff: $diff->types->changedItems[$name] ?? null,
             currentTypes: $diff->types->current->items[$name] ?? null,
-            debtDiff: $debtKey !== null ? ($changedDebtItems[$debtKey] ?? null) : null,
-            currentDebt: $debtKey !== null ? ($currentDebtItems[$debtKey] ?? null) : null,
+            debtDiff: $debtDiff,
+            currentDebt: $currentDebt,
         );
     }
 
@@ -129,26 +127,90 @@ final readonly class UnifiedItemTableBuilder
      * @param array<string, list<string>> $pathToItemKeys
      * @param array<string, DebtItemDiff> $changedDebtItems
      * @param array<string, int>          $currentDebtItems
+     *
+     * @return list<string>
      */
-    private function resolveDebtKeyForRow(
+    private function resolveDebtKeysForRow(
         string $rowName,
         SourceMetadata $metadata,
         array $pathToItemKeys,
         array $changedDebtItems,
         array $currentDebtItems,
-    ): ?string {
+    ): array {
+        $keys = [];
         if (isset($changedDebtItems[$rowName]) || isset($currentDebtItems[$rowName])) {
-            return $rowName;
+            $keys[] = $rowName;
         }
 
         $normalizedPath = $this->resolveSingleClassPath($rowName, $metadata, $pathToItemKeys);
-        if ($normalizedPath === null) {
-            return null;
+        if (
+            $normalizedPath !== null
+            && $normalizedPath !== $rowName
+            && (isset($changedDebtItems[$normalizedPath]) || isset($currentDebtItems[$normalizedPath]))
+        ) {
+            $keys[] = $normalizedPath;
         }
 
-        return (isset($changedDebtItems[$normalizedPath]) || isset($currentDebtItems[$normalizedPath]))
-            ? $normalizedPath
-            : null;
+        return $keys;
+    }
+
+    /**
+     * @param list<string>                $debtKeys
+     * @param array<string, DebtItemDiff> $changedDebtItems
+     * @param array<string, int>          $currentDebtItems
+     * @param array<string, int>          $baselineDebtItems
+     *
+     * @return array{?DebtItemDiff, ?int}
+     */
+    private function resolveRowDebt(
+        string $rowName,
+        array $debtKeys,
+        array $changedDebtItems,
+        array $currentDebtItems,
+        array $baselineDebtItems,
+    ): array {
+        if ($debtKeys === []) {
+            return [null, null];
+        }
+
+        if (count($debtKeys) === 1) {
+            $key = $debtKeys[0];
+
+            return [$changedDebtItems[$key] ?? null, $currentDebtItems[$key] ?? null];
+        }
+
+        $currentTotal = $this->sumKeyValues($debtKeys, $currentDebtItems);
+        $baselineTotal = $this->sumKeyValues($debtKeys, $baselineDebtItems);
+        if ($baselineTotal === $currentTotal) {
+            return [null, $currentTotal];
+        }
+
+        $type = match (true) {
+            $baselineTotal === null => ItemChangeType::Added,
+            $currentTotal === null => ItemChangeType::Removed,
+            default => ItemChangeType::Modified,
+        };
+
+        return [
+            new DebtItemDiff($rowName, $type, $baselineTotal, $currentTotal),
+            $currentTotal,
+        ];
+    }
+
+    /**
+     * @param list<string>       $keys
+     * @param array<string, int> $values
+     */
+    private function sumKeyValues(array $keys, array $values): ?int
+    {
+        $total = null;
+        foreach ($keys as $key) {
+            if (isset($values[$key])) {
+                $total = ($total ?? 0) + $values[$key];
+            }
+        }
+
+        return $total;
     }
 
     /**

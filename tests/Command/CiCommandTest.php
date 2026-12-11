@@ -438,6 +438,9 @@ final class CiCommandTest extends TestCase
         self::assertMatchesRegularExpression('/^\s+psalm-baseline:\n\s+description:.*\n\s+required: false\n\s+default: \'\'/m', $actionYml);
         self::assertStringContainsString('PSALM_BASELINE_INPUT: ${{ inputs.psalm-baseline }}', $actionYml);
         self::assertStringContainsString('ARGS+=(--psalm-baseline="$baseline_path")', $actionYml);
+        self::assertMatchesRegularExpression('/^\s+deptrac-baseline:\n\s+description:.*\n\s+required: false\n\s+default: \'\'/m', $actionYml);
+        self::assertStringContainsString('DEPTRAC_BASELINE_INPUT: ${{ inputs.deptrac-baseline }}', $actionYml);
+        self::assertStringContainsString('ARGS+=(--deptrac-baseline="$baseline_path")', $actionYml);
 
         file_put_contents($this->git->repoDir . '/Sample.php', "<?php\nfinal class Sample {}\n");
         $this->git->runGit(['add', 'Sample.php']);
@@ -509,6 +512,7 @@ final class CiCommandTest extends TestCase
             'source',
             'phpstan_baseline',
             'psalm_baseline',
+            'deptrac_baseline',
             'config',
             'base_branch',
             'strategy',
@@ -576,6 +580,7 @@ SH;
             'QN_SOURCE' => '',
             'QN_PHPSTAN_BASELINE' => '',
             'QN_PSALM_BASELINE' => '',
+            'QN_DEPTRAC_BASELINE' => '',
             'QN_CONFIG' => '',
             'QN_BASE_BRANCH' => '',
             'QN_STRATEGY' => '',
@@ -615,6 +620,7 @@ SH;
             '--phpstan-baseline=phpstan-baseline.neon',
             '--psalm-baseline=psalm-baseline.xml',
             '--psalm-baseline=build/psalm-extra.xml',
+            '--deptrac-baseline=deptrac.baseline.yaml',
             '--no-push',
             '--comment',
             '--markdown-out=quality-report.md',
@@ -636,6 +642,7 @@ SH;
             'QN_SOURCE' => "src, lib/my dir\napp/*",
             'QN_PHPSTAN_BASELINE' => 'phpstan-baseline.neon',
             'QN_PSALM_BASELINE' => 'psalm-baseline.xml, build/psalm-extra.xml',
+            'QN_DEPTRAC_BASELINE' => 'deptrac.baseline.yaml',
             'QN_CONFIG' => 'quality-notes.json',
             'QN_BASE_BRANCH' => 'develop',
             'QN_STRATEGY' => 'direct',
@@ -670,6 +677,7 @@ SH;
             'QN_SOURCE' => '',
             'QN_PHPSTAN_BASELINE' => '',
             'QN_PSALM_BASELINE' => '',
+            'QN_DEPTRAC_BASELINE' => '',
             'QN_CONFIG' => '',
             'QN_BASE_BRANCH' => '',
             'QN_STRATEGY' => '',
@@ -1597,5 +1605,80 @@ SH;
         self::assertIsString($sarifJson);
         self::assertStringContainsString('quality-notes/baseline-debt-increase', $glJson);
         self::assertStringContainsString('quality-notes/baseline-debt-increase', $sarifJson);
+    }
+
+    public function testCiDeptracOnlyAndWithSourceHandlesFqcnLocationsAndFindings(): void
+    {
+        mkdir($this->git->repoDir . '/src', 0777, true);
+        file_put_contents($this->git->repoDir . '/src/Alpha.php', "<?php\n\nnamespace App;\n\nfinal class Alpha\n{\n    public function run(): void {}\n}\n");
+        $deptracPath = $this->git->repoDir . '/deptrac.baseline.yaml';
+        file_put_contents($deptracPath, "deptrac:\n  skip_violations:\n    App\\Alpha:\n      - App\\Beta\n");
+        $this->git->runGit(['add', '.']);
+        $this->git->runGit(['commit', '-m', 'Initial commit']);
+        $this->git->runGit(['push', '-u', 'origin', 'main']);
+
+        $storage = TestContainerFactory::createStorage($this->git->repoDir);
+        $ciTester = TestContainerFactory::createCommandTester('ci', $storage);
+
+        // Missing Deptrac baseline fails fast in ci
+        self::assertSame(Command::FAILURE, $ciTester->execute([
+            '--deptrac-baseline' => [$this->git->repoDir . '/missing-deptrac.yaml'],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+        ]));
+        self::assertStringContainsString('does not exist or is not readable', $ciTester->getDisplay());
+
+        // Record baseline on main
+        self::assertSame(Command::SUCCESS, $ciTester->execute([
+            '--mode' => 'record',
+            '--deptrac-baseline' => [$deptracPath],
+            '--workspace' => $this->git->repoDir,
+            '--push' => true,
+        ]));
+
+        $this->git->runGit(['checkout', '-b', 'feat/deptrac-ci']);
+        file_put_contents($deptracPath, "deptrac:\n  skip_violations:\n    App\\Alpha:\n      - App\\Beta\n      - App\\Gamma\n");
+
+        $this->setEnv([
+            'GITHUB_ACTIONS' => 'true',
+            'GITHUB_BASE_REF' => 'main',
+            'GITHUB_EVENT_NAME' => 'pull_request',
+        ]);
+
+        // 1. Deptrac-only (no --source / --clover): skips inline findings with ZERO non-relative-path warnings while enforcing gates
+        $glOnlyPath = $this->git->repoDir . '/gl-deptrac-only.json';
+        $exitCodeOnly = $ciTester->execute([
+            '--deptrac-baseline' => [$deptracPath],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+            '--gitlab-codequality' => $glOnlyPath,
+            '--github-annotations' => true,
+            '--max-debt-increase' => '0',
+        ], ['capture_stderr_separately' => true]);
+
+        self::assertSame(Command::FAILURE, $exitCodeOnly);
+        self::assertStringContainsString('Baseline debt increased by 1', $ciTester->getErrorOutput());
+        self::assertStringNotContainsString('non-repository-relative paths', $ciTester->getErrorOutput());
+        self::assertStringNotContainsString('::warning file=', $ciTester->getDisplay());
+        self::assertSame('[]', trim((string) file_get_contents($glOnlyPath)));
+
+        // 2. Deptrac + --source: resolves App\Alpha to src/Alpha.php line 5 in GitLab Code Quality, SARIF, and GitHub Annotations
+        $glSourcePath = $this->git->repoDir . '/gl-deptrac-source.json';
+        $sarifSourcePath = $this->git->repoDir . '/deptrac-source.sarif';
+        $exitCodeSource = $ciTester->execute([
+            '--deptrac-baseline' => [$deptracPath],
+            '--source' => [$this->git->repoDir . '/src'],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+            '--gitlab-codequality' => $glSourcePath,
+            '--sarif' => $sarifSourcePath,
+            '--github-annotations' => true,
+            '--max-debt-increase' => '0',
+        ], ['capture_stderr_separately' => true]);
+
+        self::assertSame(Command::FAILURE, $exitCodeSource);
+        self::assertStringContainsString('::warning file=src/Alpha.php,line=5,title=Baseline debt increase::', $ciTester->getDisplay());
+        self::assertStringContainsString('quality-notes/baseline-debt-increase', (string) file_get_contents($glSourcePath));
+        self::assertStringContainsString('quality-notes/baseline-debt-increase', (string) file_get_contents($sarifSourcePath));
     }
 }

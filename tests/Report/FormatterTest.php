@@ -1226,4 +1226,77 @@ MD;
             'current' => 5,
         ], $decodedJson['debt']['changed_items']['src/Foo.php']);
     }
+
+    public function testUnifiedTableAlignsDeptracFqcnAndCombinesWithFilePathDebt(): void
+    {
+        $baseDebt = new DebtSummary(tools: [
+            'deptrac' => new ToolDebtSummary(total: 3, items: [
+                'App\\Alpha' => 2,
+                'App\\Cleared' => 1,
+            ]),
+            'phpstan' => new ToolDebtSummary(total: 1, items: [
+                'src/Alpha.php' => 1,
+            ]),
+        ]);
+        $currDebt = new DebtSummary(tools: [
+            'deptrac' => new ToolDebtSummary(total: 3, items: [
+                'App\\Alpha' => 1,
+                'App\\NetZero' => 1,
+                'App\\NewViolation' => 1,
+            ]),
+            'phpstan' => new ToolDebtSummary(total: 3, items: [
+                'src/Alpha.php' => 2,
+                'src/Cleared.php' => 1,
+            ]),
+        ]);
+
+        // Net-zero case: App\NetZero adds +1 deptrac while src/NetZero.php removes -1 phpstan -> net 0
+        $baseWithNetZero = new DebtSummary(tools: [
+            'deptrac' => $baseDebt->tools['deptrac'],
+            'phpstan' => new ToolDebtSummary(total: 2, items: [
+                'src/Alpha.php' => 1,
+                'src/NetZero.php' => 1,
+            ]),
+        ]);
+
+        $metadata = new SourceMetadata(itemLocations: [
+            'App\\Alpha' => new ItemLocation('src/Alpha.php', 5),
+            'App\\Cleared' => new ItemLocation('src/Cleared.php', 5),
+            'App\\NetZero' => new ItemLocation('src/NetZero.php', 5),
+            'App\\NewViolation' => new ItemLocation('src/NewViolation.php', 5),
+        ]);
+
+        $diff = new QualityDiff(
+            debt: (new DebtDiffer())->diff($currDebt, $baseWithNetZero, 'def5678'),
+            metadata: $metadata,
+        );
+
+        $markdown = $this->createMarkdownFormatter()->format($diff);
+        // App\Alpha: deptrac (2->1) + phpstan (1->2) => 3 -> 3 (net 0)
+        // App\Cleared: deptrac (1->0) + phpstan (0->1) => 1 -> 1 (net 0)
+        // App\NetZero: deptrac (0->1) + phpstan (1->0) => 1 -> 1 (net 0)
+        // App\NewViolation: deptrac (0->1) => 1 (NEW +1)
+        self::assertStringContainsString('| `App\\NewViolation` | 1 🔴 **+1** |', $markdown);
+        self::assertStringContainsString('| `App\\Alpha` | 3 |', $markdown);
+        self::assertStringContainsString('| `App\\NetZero` | 1 |', $markdown);
+
+        // Also test combined Added (no baseline) and combined Removed (both cleared)
+        $noBaseDiff = new QualityDiff(
+            debt: (new DebtDiffer())->diff(
+                new DebtSummary(tools: [
+                    'deptrac' => new ToolDebtSummary(total: 2, items: ['App\\Alpha' => 2]),
+                    'phpstan' => new ToolDebtSummary(total: 3, items: ['src/Alpha.php' => 3]),
+                ]),
+                new DebtSummary(tools: [
+                    'deptrac' => new ToolDebtSummary(total: 1, items: ['App\\Cleared' => 1]),
+                    'phpstan' => new ToolDebtSummary(total: 2, items: ['src/Cleared.php' => 2]),
+                ]),
+                'abc1234',
+            ),
+            metadata: $metadata,
+        );
+        $combinedMd = $this->createMarkdownFormatter()->format($noBaseDiff);
+        self::assertStringContainsString('| `App\\Alpha` | 5 🔴 **+5** |', $combinedMd);
+        self::assertStringContainsString('| `App\\Cleared` | 0 🟢 **-3** |', $combinedMd);
+    }
 }
