@@ -103,11 +103,15 @@ final readonly class PsalmBaselineParser implements BaselineParserInterface
     {
         if (isset($issueNode['occurrences'])) {
             $rawOccurrences = trim((string) $issueNode['occurrences']);
-            if (preg_match('/^\d+$/', $rawOccurrences) !== 1) {
+            $normalized = preg_match('/^\d+$/', $rawOccurrences) === 1
+                ? (ltrim($rawOccurrences, '0') ?: '0')
+                : null;
+            $parsed = $normalized !== null ? (int) $normalized : null;
+            if ($parsed === null || (string) $parsed !== $normalized) {
                 throw new InvalidArgumentException(sprintf('Invalid "occurrences" attribute "%s" in Psalm baseline "%s": expected a non-negative integer.', $rawOccurrences, $sourceLabel));
             }
 
-            return (int) $rawOccurrences;
+            return $parsed;
         }
 
         return count($issueNode->code);

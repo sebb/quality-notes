@@ -38,21 +38,10 @@ final readonly class BaselineDebtCollector
      */
     public function collectFromFiles(array $baselinesByTool, ?string $workspaceRoot = null): ?DebtSummary
     {
-        $tools = [];
-        foreach ($baselinesByTool as $toolSlug => $paths) {
-            $summary = $this->collectToolFromFiles($toolSlug, $paths, $workspaceRoot);
-            if ($summary !== null) {
-                $tools[$toolSlug] = $summary;
-            }
-        }
-
-        if ($tools === []) {
-            return null;
-        }
-
-        ksort($tools);
-
-        return new DebtSummary(tools: $tools);
+        return $this->collect(
+            $baselinesByTool,
+            static fn (BaselineParserInterface $parser, string $path): ToolDebtSummary => $parser->parseFile($path, $workspaceRoot),
+        );
     }
 
     /**
@@ -61,9 +50,25 @@ final readonly class BaselineDebtCollector
      */
     public function collectFromLoader(array $baselinesByTool, Closure $contentLoader): ?DebtSummary
     {
+        return $this->collect(
+            $baselinesByTool,
+            static function (BaselineParserInterface $parser, string $path) use ($contentLoader): ?ToolDebtSummary {
+                $content = $contentLoader($path);
+
+                return $content === null ? null : $parser->parseContent($content, $path, $contentLoader);
+            },
+        );
+    }
+
+    /**
+     * @param array<string, list<string>>                                $baselinesByTool
+     * @param Closure(BaselineParserInterface, string): ?ToolDebtSummary $parsePath
+     */
+    private function collect(array $baselinesByTool, Closure $parsePath): ?DebtSummary
+    {
         $tools = [];
         foreach ($baselinesByTool as $toolSlug => $paths) {
-            $summary = $this->collectToolFromLoader($toolSlug, $paths, $contentLoader);
+            $summary = $this->collectTool($toolSlug, $paths, $parsePath);
             if ($summary !== null) {
                 $tools[$toolSlug] = $summary;
             }
@@ -79,9 +84,10 @@ final readonly class BaselineDebtCollector
     }
 
     /**
-     * @param list<string> $paths
+     * @param list<string>                                               $paths
+     * @param Closure(BaselineParserInterface, string): ?ToolDebtSummary $parsePath
      */
-    private function collectToolFromFiles(string $toolSlug, array $paths, ?string $workspaceRoot): ?ToolDebtSummary
+    private function collectTool(string $toolSlug, array $paths, Closure $parsePath): ?ToolDebtSummary
     {
         if ($paths === []) {
             return null;
@@ -91,33 +97,11 @@ final readonly class BaselineDebtCollector
         $combined = null;
 
         foreach ($paths as $path) {
-            $parsed = $parser->parseFile($path, $workspaceRoot);
-            $combined = $combined === null ? $parsed : $combined->add($parsed);
-        }
-
-        return $combined;
-    }
-
-    /**
-     * @param list<string>             $paths
-     * @param Closure(string): ?string $contentLoader
-     */
-    private function collectToolFromLoader(string $toolSlug, array $paths, Closure $contentLoader): ?ToolDebtSummary
-    {
-        if ($paths === []) {
-            return null;
-        }
-
-        $parser = $this->parserFor($toolSlug);
-        $combined = null;
-
-        foreach ($paths as $path) {
-            $content = $contentLoader($path);
-            if ($content === null) {
+            $parsed = $parsePath($parser, $path);
+            if ($parsed === null) {
                 continue;
             }
 
-            $parsed = $parser->parseContent($content, $path, $contentLoader);
             $combined = $combined === null ? $parsed : $combined->add($parsed);
         }
 

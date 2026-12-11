@@ -172,6 +172,13 @@ final class PsalmBaselineParserTest extends TestCase
             self::assertStringContainsString('without a valid "src" attribute', $e->getMessage());
         }
 
+        try {
+            $parser->parseContent('<files><file src="src/A.php"><MixedAssignment occurrences="99999999999999999999"/></file></files>', 'psalm-baseline.xml');
+            self::fail('Expected InvalidArgumentException for overflowing occurrences.');
+        } catch (InvalidArgumentException $e) {
+            self::assertStringContainsString('Invalid "occurrences" attribute', $e->getMessage());
+        }
+
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('Invalid "occurrences" attribute');
         $parser->parseContent('<files><file src="src/A.php"><MixedAssignment occurrences="-2"/></file></files>', 'psalm-baseline.xml');
