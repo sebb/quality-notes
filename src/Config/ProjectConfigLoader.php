@@ -19,6 +19,7 @@ final readonly class ProjectConfigLoader
     private const array BASELINE_CONFIG_KEYS = [
         'phpstanBaseline' => 'phpstan',
         'psalmBaseline' => 'psalm',
+        'deptracBaseline' => 'deptrac',
     ];
 
     /** @var list<string> */
@@ -29,6 +30,7 @@ final readonly class ProjectConfigLoader
         'source',
         'phpstanBaseline',
         'psalmBaseline',
+        'deptracBaseline',
         'ref',
         'remote',
         'baseBranch',

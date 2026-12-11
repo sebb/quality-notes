@@ -42,6 +42,7 @@ final readonly class BackfillCommand
      * @param list<string> $source
      * @param list<string> $phpstanBaseline
      * @param list<string> $psalmBaseline
+     * @param list<string> $deptracBaseline
      */
     public function __invoke(
         OutputInterface $output,
@@ -57,6 +58,8 @@ final readonly class BackfillCommand
         array $phpstanBaseline = [],
         #[Option(description: 'Path to a Psalm baseline XML file to track baseline debt without running tests (repeatable)')]
         array $psalmBaseline = [],
+        #[Option(description: 'Path to a Deptrac baseline YAML file to track baseline debt without running tests (repeatable)')]
+        array $deptracBaseline = [],
         #[Option(description: 'Shell command to generate the Clover XML file in the worktree (defaults to PHPUnit when --source is not used)', shortcut: 'c')]
         ?string $command = null,
         #[Option(description: 'Relative path to the Clover XML file generated inside the worktree (default: "coverage.xml")')]
@@ -83,6 +86,7 @@ final readonly class BackfillCommand
             $effectiveBaselines = $projectConfig->resolveBaselines([
                 'phpstan' => $phpstanBaseline,
                 'psalm' => $psalmBaseline,
+                'deptrac' => $deptracBaseline,
             ]);
             $effectiveClover = $projectConfig->resolveBackfillClover($clover);
             $effectiveRef = $projectConfig->resolveRef($ref);

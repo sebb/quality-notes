@@ -29,7 +29,8 @@
         "symfony/property-access": "^8.2",
         "symfony/property-info": "^8.2",
         "symfony/serializer": "^8.2",
-        "symfony/service-contracts": "^3.8"
+        "symfony/service-contracts": "^3.8",
+        "symfony/yaml": "^8.2"
     },
     "require-dev": {
         "friendsofphp/php-cs-fixer": "^3.95",

@@ -40,6 +40,10 @@ spec:
       type: string
       default: ''
       description: 'Psalm baseline XML file paths for baseline debt tracking (comma- or newline-separated)'
+    deptrac_baseline:
+      type: string
+      default: ''
+      description: 'Deptrac baseline YAML file paths for baseline debt tracking (comma- or newline-separated)'
     config:
       type: string
       default: ''
@@ -144,6 +148,7 @@ $[[ inputs.job_name ]]:
     QN_SOURCE: $[[ inputs.source ]]
     QN_PHPSTAN_BASELINE: $[[ inputs.phpstan_baseline ]]
     QN_PSALM_BASELINE: $[[ inputs.psalm_baseline ]]
+    QN_DEPTRAC_BASELINE: $[[ inputs.deptrac_baseline ]]
     QN_CONFIG: $[[ inputs.config ]]
     QN_BASE_BRANCH: $[[ inputs.base_branch ]]
     QN_STRATEGY: $[[ inputs.strategy ]]
@@ -240,6 +245,22 @@ $[[ inputs.job_name ]]:
           baseline_path=$(printf '%s' "$baseline_path" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
           if [ -n "$baseline_path" ]; then
             set -- "$@" --psalm-baseline="$baseline_path"
+          fi
+        done
+        set +f
+        IFS=$OLD_IFS
+      fi
+
+      if [ -n "${QN_DEPTRAC_BASELINE:-}" ]; then
+        NL=$(printf '\nx')
+        NL=${NL%x}
+        OLD_IFS=$IFS
+        IFS=",${NL}"
+        set -f
+        for baseline_path in $QN_DEPTRAC_BASELINE; do
+          baseline_path=$(printf '%s' "$baseline_path" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          if [ -n "$baseline_path" ]; then
+            set -- "$@" --deptrac-baseline="$baseline_path"
           fi
         done
         set +f

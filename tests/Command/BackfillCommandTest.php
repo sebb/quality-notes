@@ -699,4 +699,72 @@ final class BackfillCommandTest extends TestCase
         ]));
         self::assertStringContainsString('Invalid XML in Psalm baseline', $tester->getDisplay());
     }
+
+    public function testFastDeptracAndMultiToolBackfillReadsGitBlobsAndMergesExistingNotes(): void
+    {
+        file_put_contents($this->git->repoDir . '/README.md', "# Repo\n");
+        $this->git->runGit(['add', 'README.md']);
+        $this->git->runGit(['commit', '-m', 'Commit 1 predates baselines']);
+        $sha1 = trim($this->git->runGit(['rev-parse', 'HEAD']));
+
+        file_put_contents(
+            $this->git->repoDir . '/deptrac.baseline.yaml',
+            "deptrac:\n  skip_violations:\n    App\\Alpha:\n      - App\\Beta\n      - App\\Gamma\n",
+        );
+        $this->git->runGit(['add', 'deptrac.baseline.yaml']);
+        $this->git->runGit(['commit', '-m', 'Commit 2 adds deptrac baseline']);
+        $sha2 = trim($this->git->runGit(['rev-parse', 'HEAD']));
+
+        file_put_contents(
+            $this->git->repoDir . '/phpstan-baseline.neon',
+            "parameters:\n    ignoreErrors:\n        - { message: '#a#', count: 3, path: src/Alpha.php }\n",
+        );
+        $this->git->runGit(['add', 'phpstan-baseline.neon']);
+        $this->git->runGit(['commit', '-m', 'Commit 3 adds phpstan baseline']);
+        $sha3 = trim($this->git->runGit(['rev-parse', 'HEAD']));
+
+        $storage = TestContainerFactory::createStorage($this->git->repoDir);
+        $tester = TestContainerFactory::createCommandTester('backfill', $storage);
+
+        // Debt-only Deptrac backfill via git show
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--deptrac-baseline' => ['deptrac.baseline.yaml'],
+            '--limit' => '3',
+            '--no-fetch' => true,
+        ]));
+        self::assertNull($storage->readNote($sha1));
+        $note2 = $storage->readNote($sha2);
+        self::assertSame(2, $note2?->debt?->total);
+        self::assertSame(['App\\Alpha' => 2], $note2->debt->tools['deptrac']->items);
+
+        // Re-running without --force skips commits that already have deptrac debt
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--deptrac-baseline' => ['deptrac.baseline.yaml'],
+            '--limit' => '2',
+            '--no-fetch' => true,
+        ]));
+        self::assertStringContainsString('All inspected commits already have quality notes.', $tester->getDisplay());
+
+        // Adding --phpstan-baseline merges phpstan into Commit 3 while preserving deptrac
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--phpstan-baseline' => ['phpstan-baseline.neon'],
+            '--deptrac-baseline' => ['deptrac.baseline.yaml'],
+            '--limit' => '2',
+            '--no-fetch' => true,
+        ]));
+        $note3 = $storage->readNote($sha3);
+        self::assertSame(5, $note3?->debt?->total);
+        self::assertSame(['deptrac', 'phpstan'], array_keys($note3->debt->tools));
+
+        // Malformed YAML is skipped gracefully
+        file_put_contents($this->git->repoDir . '/deptrac.baseline.yaml', "deptrac:\n  skip_violations: [unclosed\n");
+        $this->git->runGit(['add', 'deptrac.baseline.yaml']);
+        $this->git->runGit(['commit', '-m', 'Commit 4 malformed deptrac baseline']);
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--deptrac-baseline' => ['deptrac.baseline.yaml'],
+            '--limit' => '1',
+            '--no-fetch' => true,
+        ]));
+        self::assertStringContainsString('Invalid YAML in Deptrac baseline', $tester->getDisplay());
+    }
 }

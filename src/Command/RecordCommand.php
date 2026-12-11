@@ -32,6 +32,7 @@ final readonly class RecordCommand
      * @param list<string> $source
      * @param list<string> $phpstanBaseline
      * @param list<string> $psalmBaseline
+     * @param list<string> $deptracBaseline
      */
     public function __invoke(
         OutputInterface $output,
@@ -43,6 +44,8 @@ final readonly class RecordCommand
         array $phpstanBaseline = [],
         #[Option(description: 'Path to a Psalm baseline XML file to track baseline debt (repeatable)')]
         array $psalmBaseline = [],
+        #[Option(description: 'Path to a Deptrac baseline YAML file to track baseline debt (repeatable)')]
+        array $deptracBaseline = [],
         #[Option(description: 'Target commit reference to attach the quality note to', shortcut: 'c')]
         string $commit = 'HEAD',
         #[Option(description: 'Workspace root path to strip from relative file paths (defaults to current working directory)', shortcut: 'w')]
@@ -73,6 +76,7 @@ final readonly class RecordCommand
             $effectiveBaselines = $projectConfig->resolveBaselines([
                 'phpstan' => $phpstanBaseline,
                 'psalm' => $psalmBaseline,
+                'deptrac' => $deptracBaseline,
             ]);
             $effectiveRef = $projectConfig->resolveRef($ref);
             $effectiveRemote = $projectConfig->resolveRemote($remote);

@@ -49,6 +49,7 @@ final readonly class CompareCommand
      * @param list<string> $source
      * @param list<string> $phpstanBaseline
      * @param list<string> $psalmBaseline
+     * @param list<string> $deptracBaseline
      */
     public function __invoke(
         OutputInterface $output,
@@ -60,6 +61,8 @@ final readonly class CompareCommand
         array $phpstanBaseline = [],
         #[Option(description: 'Path to a Psalm baseline XML file to track baseline debt (repeatable)')]
         array $psalmBaseline = [],
+        #[Option(description: 'Path to a Deptrac baseline YAML file to track baseline debt (repeatable)')]
+        array $deptracBaseline = [],
         #[Option(description: 'Base branch or commit reference to compare against (default: "<remote>/main")', shortcut: 'b')]
         ?string $base = null,
         #[Option(description: 'Baseline resolution strategy: "merge-base" or "direct" (default: "merge-base")', shortcut: 's')]
@@ -119,6 +122,7 @@ final readonly class CompareCommand
             $effectiveBaselines = $projectConfig->resolveBaselines([
                 'phpstan' => $phpstanBaseline,
                 'psalm' => $psalmBaseline,
+                'deptrac' => $deptracBaseline,
             ]);
             $effectiveRemote = $projectConfig->resolveRemote($remote);
             $effectiveBase = $projectConfig->resolveCompareBase($base, $effectiveRemote);
