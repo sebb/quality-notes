@@ -66,6 +66,7 @@ final readonly class CiCommand
     /**
      * @param list<string> $source
      * @param list<string> $phpstanBaseline
+     * @param list<string> $psalmBaseline
      */
     public function __invoke(
         OutputInterface $output,
@@ -75,6 +76,8 @@ final readonly class CiCommand
         array $source = [],
         #[Option(description: 'Path to a PHPStan baseline NEON file to track baseline debt (repeatable)')]
         array $phpstanBaseline = [],
+        #[Option(description: 'Path to a Psalm baseline XML file to track baseline debt (repeatable)')]
+        array $psalmBaseline = [],
         #[Option(description: 'CI execution mode: "auto", "compare", or "record"')]
         CiMode $mode = CiMode::Auto,
         #[Option(description: 'CI provider: "auto", "gitlab", "github", or "generic"')]
@@ -144,6 +147,7 @@ final readonly class CiCommand
             $effectiveCloverRoot = $projectConfig->resolveCloverRoot($cloverRoot);
             $effectiveSource = $projectConfig->resolveSource($source);
             $effectivePhpStanBaselines = $projectConfig->resolvePhpStanBaselines($phpstanBaseline);
+            $effectivePsalmBaselines = $projectConfig->resolvePsalmBaselines($psalmBaseline);
             $effectiveRemote = $projectConfig->resolveRemote($remote);
             $effectiveBaseBranch = $projectConfig->resolveBaseBranch($baseBranch);
             $effectiveStrategy = $projectConfig->resolveStrategy($strategy);
@@ -165,10 +169,18 @@ final readonly class CiCommand
                 maxDebt: $maxDebt,
                 maxDebtIncrease: $maxDebtIncrease,
             );
+            $hasDebt = $effectivePhpStanBaselines !== [] || $effectivePsalmBaselines !== [];
             if ($shouldCompare) {
-                $gates->validate($effectiveClover !== null, $effectiveSource !== [], $effectivePhpStanBaselines !== []);
+                $gates->validate($effectiveClover !== null, $effectiveSource !== [], $hasDebt);
             }
-            $snapshot = $this->snapshotAssembler->collect($effectiveClover, $effectiveSource, $effectiveWorkspace, $effectiveCloverRoot, $effectivePhpStanBaselines);
+            $snapshot = $this->snapshotAssembler->collect(
+                $effectiveClover,
+                $effectiveSource,
+                $effectiveWorkspace,
+                $effectiveCloverRoot,
+                $effectivePhpStanBaselines,
+                $effectivePsalmBaselines,
+            );
         } catch (Throwable $e) {
             $errorOutput->writeln(sprintf('<error>%s</error>', $e->getMessage()));
 

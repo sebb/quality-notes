@@ -630,4 +630,73 @@ final class BackfillCommandTest extends TestCase
         ]));
         self::assertStringContainsString('debt 5', $tester->getDisplay());
     }
+
+    public function testFastPsalmAndMultiToolBackfillReadsGitBlobsAndMergesExistingToolNotes(): void
+    {
+        file_put_contents($this->git->repoDir . '/README.md', "# Repo\n");
+        $this->git->runGit(['add', 'README.md']);
+        $this->git->runGit(['commit', '-m', 'Commit 1 predates baselines']);
+        $sha1 = trim($this->git->runGit(['rev-parse', 'HEAD']));
+
+        mkdir($this->git->repoDir . '/build/psalm', 0777, true);
+        file_put_contents(
+            $this->git->repoDir . '/build/psalm/psalm-baseline.xml',
+            "<files><file src=\"src/Alpha.php\"><MixedAssignment><code>\$a</code><code>\$b</code></MixedAssignment></file></files>\n",
+        );
+        $this->git->runGit(['add', 'build/psalm/psalm-baseline.xml']);
+        $this->git->runGit(['commit', '-m', 'Commit 2 adds psalm baseline']);
+        $sha2 = trim($this->git->runGit(['rev-parse', 'HEAD']));
+
+        file_put_contents(
+            $this->git->repoDir . '/phpstan-baseline.neon',
+            "parameters:\n    ignoreErrors:\n        - { message: '#a#', count: 3, path: src/Alpha.php }\n",
+        );
+        $this->git->runGit(['add', 'phpstan-baseline.neon']);
+        $this->git->runGit(['commit', '-m', 'Commit 3 adds phpstan baseline']);
+        $sha3 = trim($this->git->runGit(['rev-parse', 'HEAD']));
+
+        $storage = TestContainerFactory::createStorage($this->git->repoDir);
+        $tester = TestContainerFactory::createCommandTester('backfill', $storage);
+
+        // Debt-only Psalm backfill via git show
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--psalm-baseline' => ['build/psalm/psalm-baseline.xml'],
+            '--limit' => '3',
+            '--no-fetch' => true,
+        ]));
+        self::assertNull($storage->readNote($sha1));
+        $note2 = $storage->readNote($sha2);
+        self::assertSame(2, $note2?->debt?->total);
+        self::assertSame(['src/Alpha.php' => 2], $note2->debt->tools['psalm']->items);
+
+        // Re-running without --force skips Commit 2 & 3 (both already have psalm debt)
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--psalm-baseline' => ['build/psalm/psalm-baseline.xml'],
+            '--limit' => '2',
+            '--no-fetch' => true,
+        ]));
+        self::assertStringContainsString('All inspected commits already have quality notes.', $tester->getDisplay());
+
+        // Backfilling --phpstan-baseline + --psalm-baseline without --force adds phpstan to Commit 3 while preserving psalm
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--phpstan-baseline' => ['phpstan-baseline.neon'],
+            '--psalm-baseline' => ['build/psalm/psalm-baseline.xml'],
+            '--limit' => '2',
+            '--no-fetch' => true,
+        ]));
+        $note3 = $storage->readNote($sha3);
+        self::assertSame(5, $note3?->debt?->total);
+        self::assertSame(['phpstan', 'psalm'], array_keys($note3->debt->tools));
+
+        // Malformed XML is skipped gracefully
+        file_put_contents($this->git->repoDir . '/build/psalm/psalm-baseline.xml', '<files><broken>');
+        $this->git->runGit(['add', 'build/psalm/psalm-baseline.xml']);
+        $this->git->runGit(['commit', '-m', 'Commit 4 malformed psalm baseline']);
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--psalm-baseline' => ['build/psalm/psalm-baseline.xml'],
+            '--limit' => '1',
+            '--no-fetch' => true,
+        ]));
+        self::assertStringContainsString('Invalid XML in Psalm baseline', $tester->getDisplay());
+    }
 }

@@ -23,7 +23,7 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
     {
         $activeStack = [];
         $loaded = [];
-        $workspaceRoots = $this->resolveWorkspaceRoots($workspaceRoot);
+        $workspaceRoots = PathHelper::resolveWorkspaceRoots($workspaceRoot);
 
         return $this->parseFileRecursive($filePath, $workspaceRoots, $activeStack, $loaded);
     }
@@ -432,25 +432,6 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
         }
 
         return $this->normalizeRelativePath($normalized);
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function resolveWorkspaceRoots(?string $workspaceRoot): array
-    {
-        if ($workspaceRoot === null || trim($workspaceRoot) === '') {
-            return [];
-        }
-
-        $normalized = rtrim(PathHelper::normalizePath($workspaceRoot), '/');
-        $real = realpath($workspaceRoot);
-        $normalizedReal = $real !== false ? rtrim(PathHelper::normalizePath($real), '/') : null;
-
-        return array_values(array_unique(array_filter(
-            [$normalized, $normalizedReal],
-            static fn (?string $root): bool => $root !== null && $root !== '',
-        )));
     }
 
     private function resolveDirectory(string $filePath): string

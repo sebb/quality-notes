@@ -8,6 +8,8 @@ use InvalidArgumentException;
 use Sebb\QualityNotes\Config\ProjectConfigLoader;
 use Sebb\QualityNotes\Debt\DebtSummary;
 use Sebb\QualityNotes\Debt\PhpStanBaselineParser;
+use Sebb\QualityNotes\Debt\PsalmBaselineParser;
+use Sebb\QualityNotes\Debt\ToolDebtSummary;
 use Sebb\QualityNotes\Git\GitNotesStorage;
 use Sebb\QualityNotes\Git\GitNotesStorageFactoryInterface;
 use Sebb\QualityNotes\Git\HistoryEntry;
@@ -35,12 +37,14 @@ final readonly class BackfillCommand
         private GitNotesStorageFactoryInterface $storageFactory,
         private ProjectConfigLoader $configLoader,
         private PhpStanBaselineParser $phpStanBaselineParser,
+        private PsalmBaselineParser $psalmBaselineParser,
     ) {
     }
 
     /**
      * @param list<string> $source
      * @param list<string> $phpstanBaseline
+     * @param list<string> $psalmBaseline
      */
     public function __invoke(
         OutputInterface $output,
@@ -54,6 +58,8 @@ final readonly class BackfillCommand
         array $source = [],
         #[Option(description: 'Path to a PHPStan baseline NEON file to track baseline debt without running tests (repeatable)')]
         array $phpstanBaseline = [],
+        #[Option(description: 'Path to a Psalm baseline XML file to track baseline debt without running tests (repeatable)')]
+        array $psalmBaseline = [],
         #[Option(description: 'Shell command to generate the Clover XML file in the worktree (defaults to PHPUnit when --source is not used)', shortcut: 'c')]
         ?string $command = null,
         #[Option(description: 'Relative path to the Clover XML file generated inside the worktree (default: "coverage.xml")')]
@@ -78,17 +84,18 @@ final readonly class BackfillCommand
             $projectConfig = $this->configLoader->load($config, $repositoryRoot);
             $effectiveSource = $projectConfig->resolveSource($source);
             $effectivePhpStanBaselines = $projectConfig->resolvePhpStanBaselines($phpstanBaseline);
+            $effectivePsalmBaselines = $projectConfig->resolvePsalmBaselines($psalmBaseline);
             $effectiveClover = $projectConfig->resolveBackfillClover($clover);
             $effectiveRef = $projectConfig->resolveRef($ref);
             $effectiveRemote = $projectConfig->resolveRemote($remote);
+            $normalizedBaselinesByTool = $this->normalizeBaselinesByTool($effectivePhpStanBaselines, $effectivePsalmBaselines, $repositoryRoot);
             $runAst = $effectiveSource !== [];
-            $runDebt = $effectivePhpStanBaselines !== [];
+            $runDebt = $normalizedBaselinesByTool !== [];
             $runCoverage = (!$runAst && !$runDebt) || $command !== null;
             $coverageCommand = $command ?? self::DEFAULT_COVERAGE_COMMAND;
 
             $target = HistoryTarget::resolve($range, $branch, $limit);
             $normalizedSources = $runAst ? $this->normalizeSourcePaths($effectiveSource, $repositoryRoot) : [];
-            $normalizedBaselines = $runDebt ? $this->normalizeSourcePaths($effectivePhpStanBaselines, $repositoryRoot) : [];
 
             if ($fetch) {
                 $storage->fetchNotes($effectiveRef, $effectiveRemote);
@@ -107,7 +114,7 @@ final readonly class BackfillCommand
             return Command::SUCCESS;
         }
 
-        $targets = $this->selectTargets($entries, $force, $runCoverage, $runAst, $runDebt);
+        $targets = $this->selectTargets($entries, $force, $runCoverage, $runAst, array_keys($normalizedBaselinesByTool));
         $recordedCount = $this->processTargets(
             $targets,
             $storage,
@@ -118,7 +125,7 @@ final readonly class BackfillCommand
             $runAst,
             $normalizedSources,
             $runDebt,
-            $normalizedBaselines,
+            $normalizedBaselinesByTool,
             $effectiveRef,
             $output,
         );
@@ -131,9 +138,9 @@ final readonly class BackfillCommand
     }
 
     /**
-     * @param list<HistoryEntry> $targets
-     * @param list<string>       $normalizedSources
-     * @param list<string>       $normalizedBaselines
+     * @param list<HistoryEntry>          $targets
+     * @param list<string>                $normalizedSources
+     * @param array<string, list<string>> $normalizedBaselinesByTool
      */
     private function processTargets(
         array $targets,
@@ -145,7 +152,7 @@ final readonly class BackfillCommand
         bool $runAst,
         array $normalizedSources,
         bool $runDebt,
-        array $normalizedBaselines,
+        array $normalizedBaselinesByTool,
         string $ref,
         OutputInterface $output,
     ): int {
@@ -167,7 +174,7 @@ final readonly class BackfillCommand
                 $runAst,
                 $normalizedSources,
                 $runDebt,
-                $normalizedBaselines,
+                $normalizedBaselinesByTool,
                 $ref,
                 $output,
             )) {
@@ -194,18 +201,22 @@ final readonly class BackfillCommand
 
     /**
      * @param list<HistoryEntry> $entries
+     * @param list<string>       $requestedDebtTools
      *
      * @return list<HistoryEntry>
      */
-    private function selectTargets(array $entries, bool $force, bool $runCoverage, bool $runAst, bool $runDebt): array
+    private function selectTargets(array $entries, bool $force, bool $runCoverage, bool $runAst, array $requestedDebtTools): array
     {
         return array_reverse(array_values(array_filter(
             $entries,
-            fn (HistoryEntry $entry): bool => $this->needsBackfill($entry, $force, $runCoverage, $runAst, $runDebt),
+            fn (HistoryEntry $entry): bool => $this->needsBackfill($entry, $force, $runCoverage, $runAst, $requestedDebtTools),
         )));
     }
 
-    private function needsBackfill(HistoryEntry $entry, bool $force, bool $runCoverage, bool $runAst, bool $runDebt): bool
+    /**
+     * @param list<string> $requestedDebtTools
+     */
+    private function needsBackfill(HistoryEntry $entry, bool $force, bool $runCoverage, bool $runAst, array $requestedDebtTools): bool
     {
         if ($force || $entry->snapshot === null) {
             return true;
@@ -219,12 +230,15 @@ final readonly class BackfillCommand
             return true;
         }
 
-        return $runDebt && !isset($entry->snapshot->debt?->tools[$this->phpStanBaselineParser->toolSlug()]);
+        return array_any(
+            $requestedDebtTools,
+            static fn (string $toolSlug): bool => !isset($entry->snapshot->debt?->tools[$toolSlug]),
+        );
     }
 
     /**
-     * @param list<string> $normalizedSources
-     * @param list<string> $normalizedBaselines
+     * @param list<string>                $normalizedSources
+     * @param array<string, list<string>> $normalizedBaselinesByTool
      */
     private function backfillCommit(
         HistoryEntry $entry,
@@ -236,12 +250,12 @@ final readonly class BackfillCommand
         bool $runAst,
         array $normalizedSources,
         bool $runDebt,
-        array $normalizedBaselines,
+        array $normalizedBaselinesByTool,
         string $ref,
         OutputInterface $output,
     ): bool {
         if (!$runCoverage && !$runAst) {
-            return $this->backfillDebtOnlyCommit($entry, $storage, $normalizedBaselines, $ref, $output);
+            return $this->backfillDebtOnlyCommit($entry, $storage, $normalizedBaselinesByTool, $ref, $output);
         }
 
         $worktreeDir = sys_get_temp_dir() . '/quality-notes-worktree-' . bin2hex(random_bytes(6));
@@ -260,7 +274,7 @@ final readonly class BackfillCommand
                 $runAst,
                 $normalizedSources,
                 $runDebt,
-                $normalizedBaselines,
+                $normalizedBaselinesByTool,
                 $output,
             );
 
@@ -288,8 +302,8 @@ final readonly class BackfillCommand
     }
 
     /**
-     * @param list<string> $normalizedSources
-     * @param list<string> $normalizedBaselines
+     * @param list<string>                $normalizedSources
+     * @param array<string, list<string>> $normalizedBaselinesByTool
      */
     private function collectWorktreeSnapshot(
         HistoryEntry $entry,
@@ -302,7 +316,7 @@ final readonly class BackfillCommand
         bool $runAst,
         array $normalizedSources,
         bool $runDebt,
-        array $normalizedBaselines,
+        array $normalizedBaselinesByTool,
         OutputInterface $output,
     ): ?QualitySnapshot {
         $cloverPath = $runCoverage
@@ -320,7 +334,7 @@ final readonly class BackfillCommand
         }
 
         $existingSources = $runAst ? $this->resolveWorktreeSources($normalizedSources, $worktreeDir) : [];
-        $debtSummary = $runDebt ? $this->collectDebtFromGit($storage, $entry->commitSha, $normalizedBaselines) : null;
+        $debtSummary = $runDebt ? $this->collectDebtFromGit($storage, $entry->commitSha, $normalizedBaselinesByTool) : null;
 
         if ($this->shouldSkipMissingSourcesCommit($runAst, $runCoverage, $existingSources, $debtSummary)) {
             $output->writeln(sprintf(
@@ -366,17 +380,17 @@ final readonly class BackfillCommand
     }
 
     /**
-     * @param list<string> $normalizedBaselines
+     * @param array<string, list<string>> $normalizedBaselinesByTool
      */
     private function backfillDebtOnlyCommit(
         HistoryEntry $entry,
         GitNotesStorage $storage,
-        array $normalizedBaselines,
+        array $normalizedBaselinesByTool,
         string $ref,
         OutputInterface $output,
     ): bool {
         try {
-            $debtSummary = $this->collectDebtFromGit($storage, $entry->commitSha, $normalizedBaselines);
+            $debtSummary = $this->collectDebtFromGit($storage, $entry->commitSha, $normalizedBaselinesByTool);
             if ($debtSummary === null) {
                 $output->writeln(sprintf(
                     '<comment>Skipping %s (%s): none of the specified baseline files exist at this commit.</comment>',
@@ -406,30 +420,73 @@ final readonly class BackfillCommand
     }
 
     /**
-     * @param list<string> $normalizedBaselines
+     * @param array<string, list<string>> $normalizedBaselinesByTool
      */
-    private function collectDebtFromGit(GitNotesStorage $storage, string $commitSha, array $normalizedBaselines): ?DebtSummary
+    private function collectDebtFromGit(GitNotesStorage $storage, string $commitSha, array $normalizedBaselinesByTool): ?DebtSummary
     {
+        $tools = [];
+        foreach ($normalizedBaselinesByTool as $toolSlug => $baselinePaths) {
+            $toolSummary = $this->collectToolDebtFromGit($toolSlug, $baselinePaths, $storage, $commitSha);
+            if ($toolSummary !== null) {
+                $tools[$toolSlug] = $toolSummary;
+            }
+        }
+
+        if ($tools === []) {
+            return null;
+        }
+
+        ksort($tools);
+
+        return new DebtSummary(tools: $tools);
+    }
+
+    /**
+     * @param list<string> $baselinePaths
+     */
+    private function collectToolDebtFromGit(
+        string $toolSlug,
+        array $baselinePaths,
+        GitNotesStorage $storage,
+        string $commitSha,
+    ): ?ToolDebtSummary {
         $combined = null;
         $includeLoader = static fn (string $relativePath): ?string => $storage->readFileAtCommit($commitSha, $relativePath);
 
-        foreach ($normalizedBaselines as $baselinePath) {
+        foreach ($baselinePaths as $baselinePath) {
             $content = $storage->readFileAtCommit($commitSha, $baselinePath);
             if ($content === null) {
                 continue;
             }
 
-            $parsed = $this->phpStanBaselineParser->parseContent($content, $baselinePath, $includeLoader);
+            $parsed = $toolSlug === $this->phpStanBaselineParser->toolSlug()
+                ? $this->phpStanBaselineParser->parseContent($content, $baselinePath, $includeLoader)
+                : $this->psalmBaselineParser->parseContent($content, $baselinePath);
             $combined = $combined === null ? $parsed : $combined->add($parsed);
         }
 
-        if ($combined === null) {
-            return null;
+        return $combined;
+    }
+
+    /**
+     * @param list<string> $phpStanBaselines
+     * @param list<string> $psalmBaselines
+     *
+     * @return array<string, list<string>>
+     */
+    private function normalizeBaselinesByTool(array $phpStanBaselines, array $psalmBaselines, string $repositoryRoot): array
+    {
+        $byTool = [];
+
+        if ($phpStanBaselines !== []) {
+            $byTool[$this->phpStanBaselineParser->toolSlug()] = $this->normalizeSourcePaths($phpStanBaselines, $repositoryRoot);
         }
 
-        return new DebtSummary(tools: [
-            $this->phpStanBaselineParser->toolSlug() => $combined,
-        ]);
+        if ($psalmBaselines !== []) {
+            $byTool[$this->psalmBaselineParser->toolSlug()] = $this->normalizeSourcePaths($psalmBaselines, $repositoryRoot);
+        }
+
+        return $byTool;
     }
 
     private function generateWorktreeClover(

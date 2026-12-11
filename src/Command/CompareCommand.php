@@ -48,6 +48,7 @@ final readonly class CompareCommand
     /**
      * @param list<string> $source
      * @param list<string> $phpstanBaseline
+     * @param list<string> $psalmBaseline
      */
     public function __invoke(
         OutputInterface $output,
@@ -57,6 +58,8 @@ final readonly class CompareCommand
         array $source = [],
         #[Option(description: 'Path to a PHPStan baseline NEON file to track baseline debt (repeatable)')]
         array $phpstanBaseline = [],
+        #[Option(description: 'Path to a Psalm baseline XML file to track baseline debt (repeatable)')]
+        array $psalmBaseline = [],
         #[Option(description: 'Base branch or commit reference to compare against (default: "<remote>/main")', shortcut: 'b')]
         ?string $base = null,
         #[Option(description: 'Baseline resolution strategy: "merge-base" or "direct" (default: "merge-base")', shortcut: 's')]
@@ -114,6 +117,7 @@ final readonly class CompareCommand
             $effectiveCloverRoot = $projectConfig->resolveCloverRoot($cloverRoot);
             $effectiveSource = $projectConfig->resolveSource($source);
             $effectivePhpStanBaselines = $projectConfig->resolvePhpStanBaselines($phpstanBaseline);
+            $effectivePsalmBaselines = $projectConfig->resolvePsalmBaselines($psalmBaseline);
             $effectiveRemote = $projectConfig->resolveRemote($remote);
             $effectiveBase = $projectConfig->resolveCompareBase($base, $effectiveRemote);
             $effectiveStrategy = $projectConfig->resolveStrategy($strategy);
@@ -134,8 +138,16 @@ final readonly class CompareCommand
                 maxDebt: $maxDebt,
                 maxDebtIncrease: $maxDebtIncrease,
             );
-            $gates->validate($effectiveClover !== null, $effectiveSource !== [], $effectivePhpStanBaselines !== []);
-            $snapshot = $this->snapshotAssembler->collect($effectiveClover, $effectiveSource, $effectiveWorkspace, $effectiveCloverRoot, $effectivePhpStanBaselines);
+            $hasDebt = $effectivePhpStanBaselines !== [] || $effectivePsalmBaselines !== [];
+            $gates->validate($effectiveClover !== null, $effectiveSource !== [], $hasDebt);
+            $snapshot = $this->snapshotAssembler->collect(
+                $effectiveClover,
+                $effectiveSource,
+                $effectiveWorkspace,
+                $effectiveCloverRoot,
+                $effectivePhpStanBaselines,
+                $effectivePsalmBaselines,
+            );
         } catch (Throwable $e) {
             $errorOutput->writeln(sprintf('<error>%s</error>', $e->getMessage()));
 

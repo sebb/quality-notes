@@ -27,6 +27,10 @@ inputs:
     description: 'PHPStan baseline NEON file paths for baseline debt tracking (comma- or newline-separated)'
     required: false
     default: ''
+  psalm-baseline:
+    description: 'Psalm baseline XML file paths for baseline debt tracking (comma- or newline-separated)'
+    required: false
+    default: ''
   config:
     description: 'Path to a quality-notes JSON configuration file (optional)'
     required: false
@@ -145,6 +149,7 @@ runs:
         CLOVER_ROOT: ${{ inputs.clover-root }}
         SOURCE_INPUT: ${{ inputs.source }}
         PHPSTAN_BASELINE_INPUT: ${{ inputs.phpstan-baseline }}
+        PSALM_BASELINE_INPUT: ${{ inputs.psalm-baseline }}
         CONFIG_FILE: ${{ inputs.config }}
         BASE_BRANCH: ${{ inputs.base-branch }}
         STRATEGY: ${{ inputs.strategy }}
@@ -224,6 +229,19 @@ runs:
             baseline_path="${baseline_path%"${baseline_path##*[![:space:]]}"}"
             if [ -n "$baseline_path" ]; then
               ARGS+=(--phpstan-baseline="$baseline_path")
+            fi
+          done
+        fi
+
+        if [ -n "$PSALM_BASELINE_INPUT" ]; then
+          set -f
+          IFS=$',\n' read -r -d '' -a RAW_PSALM_BASELINES < <(printf '%s\0' "$PSALM_BASELINE_INPUT") || true
+          set +f
+          for baseline_path in "${RAW_PSALM_BASELINES[@]}"; do
+            baseline_path="${baseline_path#"${baseline_path%%[![:space:]]*}"}"
+            baseline_path="${baseline_path%"${baseline_path##*[![:space:]]}"}"
+            if [ -n "$baseline_path" ]; then
+              ARGS+=(--psalm-baseline="$baseline_path")
             fi
           done
         fi

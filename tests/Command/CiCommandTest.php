@@ -435,6 +435,9 @@ final class CiCommandTest extends TestCase
         self::assertIsString($actionYml);
         self::assertMatchesRegularExpression('/^\s+clover-root:\n\s+description:.*\n\s+required: false\n\s+default: \'\'/m', $actionYml);
         self::assertStringContainsString('if [ -n "$CLOVER_ROOT" ]; then', $actionYml);
+        self::assertMatchesRegularExpression('/^\s+psalm-baseline:\n\s+description:.*\n\s+required: false\n\s+default: \'\'/m', $actionYml);
+        self::assertStringContainsString('PSALM_BASELINE_INPUT: ${{ inputs.psalm-baseline }}', $actionYml);
+        self::assertStringContainsString('ARGS+=(--psalm-baseline="$baseline_path")', $actionYml);
 
         file_put_contents($this->git->repoDir . '/Sample.php', "<?php\nfinal class Sample {}\n");
         $this->git->runGit(['add', 'Sample.php']);
@@ -504,6 +507,8 @@ final class CiCommandTest extends TestCase
             'clover_file',
             'clover_root',
             'source',
+            'phpstan_baseline',
+            'psalm_baseline',
             'config',
             'base_branch',
             'strategy',
@@ -513,6 +518,8 @@ final class CiCommandTest extends TestCase
             'max_complexity_increase',
             'min_type_coverage',
             'max_type_coverage_drop',
+            'max_debt',
+            'max_debt_increase',
             'max_crap',
             'new_file_coverage_threshold',
             'ref',
@@ -567,6 +574,8 @@ SH;
             'QN_CLOVER_FILE' => '',
             'QN_CLOVER_ROOT' => '',
             'QN_SOURCE' => '',
+            'QN_PHPSTAN_BASELINE' => '',
+            'QN_PSALM_BASELINE' => '',
             'QN_CONFIG' => '',
             'QN_BASE_BRANCH' => '',
             'QN_STRATEGY' => '',
@@ -576,6 +585,8 @@ SH;
             'QN_MAX_COMPLEXITY_INCREASE' => '',
             'QN_MIN_TYPE_COVERAGE' => '',
             'QN_MAX_TYPE_COVERAGE_DROP' => '',
+            'QN_MAX_DEBT' => '',
+            'QN_MAX_DEBT_INCREASE' => '',
             'QN_MAX_CRAP' => '',
             'QN_NEW_FILE_COVERAGE_THRESHOLD' => '',
             'QN_REF' => '',
@@ -601,6 +612,9 @@ SH;
             '--source=src',
             '--source=lib/my dir',
             '--source=app/*',
+            '--phpstan-baseline=phpstan-baseline.neon',
+            '--psalm-baseline=psalm-baseline.xml',
+            '--psalm-baseline=build/psalm-extra.xml',
             '--no-push',
             '--comment',
             '--markdown-out=quality-report.md',
@@ -611,6 +625,8 @@ SH;
             '--max-complexity-increase=0',
             '--min-type-coverage=95',
             '--max-type-coverage-drop=0',
+            '--max-debt=25',
+            '--max-debt-increase=0',
             '--max-crap=30',
             '--new-file-coverage-threshold=70',
         ], $this->runPosixTemplateScript($script, $baseEnv + [
@@ -618,6 +634,8 @@ SH;
             'QN_CLOVER_FILE' => 'coverage.xml',
             'QN_CLOVER_ROOT' => '/app',
             'QN_SOURCE' => "src, lib/my dir\napp/*",
+            'QN_PHPSTAN_BASELINE' => 'phpstan-baseline.neon',
+            'QN_PSALM_BASELINE' => 'psalm-baseline.xml, build/psalm-extra.xml',
             'QN_CONFIG' => 'quality-notes.json',
             'QN_BASE_BRANCH' => 'develop',
             'QN_STRATEGY' => 'direct',
@@ -627,6 +645,8 @@ SH;
             'QN_MAX_COMPLEXITY_INCREASE' => '0',
             'QN_MIN_TYPE_COVERAGE' => '95',
             'QN_MAX_TYPE_COVERAGE_DROP' => '0',
+            'QN_MAX_DEBT' => '25',
+            'QN_MAX_DEBT_INCREASE' => '0',
             'QN_MAX_CRAP' => '30',
             'QN_NEW_FILE_COVERAGE_THRESHOLD' => '70',
             'QN_REF' => 'custom-notes',
@@ -648,6 +668,8 @@ SH;
             'QN_CLOVER_FILE' => '',
             'QN_CLOVER_ROOT' => '',
             'QN_SOURCE' => '',
+            'QN_PHPSTAN_BASELINE' => '',
+            'QN_PSALM_BASELINE' => '',
             'QN_CONFIG' => '',
             'QN_BASE_BRANCH' => '',
             'QN_STRATEGY' => '',
@@ -657,6 +679,8 @@ SH;
             'QN_MAX_COMPLEXITY_INCREASE' => '',
             'QN_MIN_TYPE_COVERAGE' => '',
             'QN_MAX_TYPE_COVERAGE_DROP' => '',
+            'QN_MAX_DEBT' => '',
+            'QN_MAX_DEBT_INCREASE' => '',
             'QN_MAX_CRAP' => '',
             'QN_NEW_FILE_COVERAGE_THRESHOLD' => '',
             'QN_REF' => '',
@@ -1497,5 +1521,81 @@ SH;
             '--max-debt-increase' => '0',
         ], ['capture_stderr_separately' => true]));
         self::assertStringContainsString('::warning::Skipping --max-debt-increase because no comparable baseline debt note was found.', $ciTester->getErrorOutput());
+    }
+
+    public function testCiPsalmAndMultiToolBaselineEmitsFindingsAndMergesSeparateJobs(): void
+    {
+        mkdir($this->git->repoDir . '/src', 0777, true);
+        file_put_contents($this->git->repoDir . '/src/Alpha.php', "<?php\nfinal class Alpha {}\n");
+        $phpstanPath = $this->git->repoDir . '/phpstan-baseline.neon';
+        $psalmPath = $this->git->repoDir . '/psalm-baseline.xml';
+        file_put_contents($phpstanPath, "parameters:\n    ignoreErrors:\n        - { message: '#a#', count: 2, path: src/Alpha.php }\n");
+        file_put_contents($psalmPath, "<files><file src=\"src/Alpha.php\"><MixedAssignment><code>\$a</code></MixedAssignment></file></files>\n");
+        $this->git->runGit(['add', '.']);
+        $this->git->runGit(['commit', '-m', 'Initial commit']);
+        $this->git->runGit(['push', '-u', 'origin', 'main']);
+
+        $storage = TestContainerFactory::createStorage($this->git->repoDir);
+        $ciTester = TestContainerFactory::createCommandTester('ci', $storage);
+
+        // Missing Psalm baseline fails fast in ci
+        self::assertSame(Command::FAILURE, $ciTester->execute([
+            '--psalm-baseline' => [$this->git->repoDir . '/missing-psalm.xml'],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+        ]));
+        self::assertStringContainsString('does not exist or is not readable', $ciTester->getDisplay());
+
+        // Simulate separate CI jobs on main recording phpstan then psalm
+        self::assertSame(Command::SUCCESS, $ciTester->execute([
+            '--mode' => 'record',
+            '--phpstan-baseline' => [$phpstanPath],
+            '--workspace' => $this->git->repoDir,
+            '--push' => true,
+        ]));
+        self::assertSame(Command::SUCCESS, $ciTester->execute([
+            '--mode' => 'record',
+            '--psalm-baseline' => [$psalmPath],
+            '--workspace' => $this->git->repoDir,
+            '--push' => true,
+        ]));
+
+        $mainNote = $storage->readNote('HEAD');
+        self::assertSame(3, $mainNote?->debt?->total);
+        self::assertSame(['phpstan', 'psalm'], array_keys($mainNote->debt->tools));
+
+        $this->git->runGit(['checkout', '-b', 'feat/psalm-ci']);
+        file_put_contents($psalmPath, "<files><file src=\"src/Alpha.php\"><MixedAssignment><code>\$a</code><code>\$b</code><code>\$c</code></MixedAssignment></file><file src=\"src/Beta.php\"><UnusedVariable occurrences=\"5\"/></file></files>\n");
+
+        $glPath = $this->git->repoDir . '/gl-psalm-quality.json';
+        $sarifPath = $this->git->repoDir . '/psalm.sarif';
+        $this->setEnv([
+            'GITHUB_ACTIONS' => 'true',
+            'GITHUB_BASE_REF' => 'main',
+            'GITHUB_EVENT_NAME' => 'pull_request',
+        ]);
+
+        $exitCode = $ciTester->execute([
+            '--phpstan-baseline' => [$phpstanPath],
+            '--psalm-baseline' => [$psalmPath],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+            '--gitlab-codequality' => $glPath,
+            '--sarif' => $sarifPath,
+            '--github-annotations' => true,
+            '--max-debt-increase' => '0',
+        ], ['capture_stderr_separately' => true]);
+
+        self::assertSame(Command::FAILURE, $exitCode);
+        self::assertStringContainsString('Baseline debt increased by 7', $ciTester->getErrorOutput());
+        self::assertStringContainsString('::warning file=src/Alpha.php,line=1,title=Baseline debt increase::', $ciTester->getDisplay());
+        self::assertStringContainsString('::warning file=src/Beta.php,line=1,title=Baseline debt increase::', $ciTester->getDisplay());
+
+        $glJson = file_get_contents($glPath);
+        $sarifJson = file_get_contents($sarifPath);
+        self::assertIsString($glJson);
+        self::assertIsString($sarifJson);
+        self::assertStringContainsString('quality-notes/baseline-debt-increase', $glJson);
+        self::assertStringContainsString('quality-notes/baseline-debt-increase', $sarifJson);
     }
 }

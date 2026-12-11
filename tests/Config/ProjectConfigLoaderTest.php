@@ -232,10 +232,20 @@ final class ProjectConfigLoaderTest extends TestCase
 
         file_put_contents($this->tempDir . '/' . ProjectConfig::DEFAULT_FILENAME, json_encode([
             'phpstanBaseline' => ['a.neon', 'sub/b.neon'],
+            'psalmBaseline' => 'psalm-baseline.xml',
         ], JSON_THROW_ON_ERROR));
 
         $listConfig = (new ProjectConfigLoader())->load(workspaceRoot: $this->tempDir);
         self::assertSame([$realBase . '/a.neon', $realBase . '/sub/b.neon'], $listConfig->resolvePhpStanBaselines([]));
+        self::assertSame([$realBase . '/psalm-baseline.xml'], $listConfig->resolvePsalmBaselines([]));
+        self::assertSame(['override-psalm.xml'], $listConfig->resolvePsalmBaselines(['override-psalm.xml']));
+
+        file_put_contents($this->tempDir . '/' . ProjectConfig::DEFAULT_FILENAME, json_encode([
+            'psalmBaseline' => ['psalm-a.xml', 'sub/psalm-b.xml'],
+        ], JSON_THROW_ON_ERROR));
+
+        $psalmListConfig = (new ProjectConfigLoader())->load(workspaceRoot: $this->tempDir);
+        self::assertSame([$realBase . '/psalm-a.xml', $realBase . '/sub/psalm-b.xml'], $psalmListConfig->resolvePsalmBaselines([]));
     }
 
     public function testThrowsForUnknownTopLevelKey(): void

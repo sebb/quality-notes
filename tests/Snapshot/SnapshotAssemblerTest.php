@@ -14,6 +14,7 @@ use Sebb\QualityNotes\Analysis\SourceAnalyzer;
 use Sebb\QualityNotes\Analysis\TypeCoverageCalculator;
 use Sebb\QualityNotes\Coverage\CloverParser;
 use Sebb\QualityNotes\Debt\PhpStanBaselineParser;
+use Sebb\QualityNotes\Debt\PsalmBaselineParser;
 use Sebb\QualityNotes\Snapshot\SnapshotAssembler;
 use Symfony\Component\Process\Process;
 
@@ -48,6 +49,7 @@ final class SnapshotAssemblerTest extends TestCase
                 (new ParserFactory())->createForNewestSupportedVersion(),
             ),
             new PhpStanBaselineParser(),
+            new PsalmBaselineParser(),
         );
     }
 
@@ -188,5 +190,24 @@ final class SnapshotAssemblerTest extends TestCase
             'src/A.php' => 5,
             'src/B.php' => 1,
         ], $snapshot->debt->tools['phpstan']->items);
+    }
+
+    public function testCollectsAndCombinesPsalmAndPhpStanBaselines(): void
+    {
+        $phpstan = $this->tempDir . '/phpstan-baseline.neon';
+        $psalm1 = $this->tempDir . '/psalm-baseline.xml';
+        $psalm2 = $this->tempDir . '/psalm-extra.xml';
+
+        file_put_contents($phpstan, "parameters:\n    ignoreErrors:\n        - { message: '#a#', count: 2, path: src/A.php }\n");
+        file_put_contents($psalm1, "<files><file src=\"src/A.php\"><MixedAssignment><code>\$a</code></MixedAssignment></file></files>\n");
+        file_put_contents($psalm2, "<files><file src=\"src/C.php\"><UnusedVariable occurrences=\"3\"/></file></files>\n");
+
+        $snapshot = $this->createAssembler()->collect(null, [], $this->tempDir, null, [$phpstan], [$psalm1, $psalm2]);
+
+        self::assertNotNull($snapshot->debt);
+        self::assertSame(6, $snapshot->debt->total);
+        self::assertSame(['phpstan', 'psalm'], array_keys($snapshot->debt->tools));
+        self::assertSame(['src/A.php' => 2], $snapshot->debt->tools['phpstan']->items);
+        self::assertSame(['src/A.php' => 1, 'src/C.php' => 3], $snapshot->debt->tools['psalm']->items);
     }
 }

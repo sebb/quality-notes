@@ -18,7 +18,7 @@ Because Git stores notes outside `refs/heads/*` and `refs/tags/*`, normal `git c
 - **Cognitive & Cyclomatic Complexity**: Scored per named method and function (including anonymous-class methods and nested named functions without double-counting inside enclosing bodies). Closures and arrow functions contribute to their enclosing method's complexity (with `+1` cognitive nesting per SonarSource rules) and are not counted as separate methods. Cognitive complexity follows SonarSource rules (`match` is scored like `switch`, direct recursion only, and braced `else { if }` increases nesting whereas `elseif` / unbraced `else if` does not).
 - **Explicit Type Coverage**: Measures explicit native PHP type declarations across parameters, return types (excluding `__construct`, `__destruct`, and `__clone`), properties (including promoted properties), and class constants — including closure and arrow-function parameters and return types. Files or projects with `0` declarations report `100.00%` (consistent with `0`-statement coverage). Explicit `mixed` declarations remain counted inside `typed` so `--min-type-coverage` and `--max-type-coverage-drop` stay backward-compatible and do not react to `mixed` changes; instead, `mixed` counts are tracked separately, enforced via `--max-mixed-types` / `--max-mixed-types-increase`, and surfaced as `quality-notes/mixed-type-increase` findings in GitLab Code Quality reports, SARIF 2.1.0 reports, and GitHub Actions annotations.
 - **CRAP Index**: Extracted from PHPUnit Clover XML `<line type="method" crap="...">` attributes when present (`crap_hotspots` counts methods strictly above `30`).
-- **Baseline Debt**: Tracks ignored static-analysis error counts from baseline files (currently PHPStan `phpstan-baseline.neon` via `--phpstan-baseline`) under an extensible `debt.tools` snapshot model. PHPStan items are keyed by normalized repository-relative POSIX file paths (global/pathless `ignoreErrors` rules count toward the project total as `1` per entry without inventing file keys), enforced via `--max-debt` / `--max-debt-increase`, and surfaced as `quality-notes/baseline-debt-increase` findings in GitLab Code Quality reports, SARIF 2.1.0 reports, and GitHub Actions annotations. Repeating `--phpstan-baseline` (or passing an array in `phpstanBaseline`) sums all listed files into the `phpstan` tool entry (avoid overlapping fragments), and re-recording the same tool slug replaces that tool's entry while preserving other tools.
+- **Baseline Debt**: Tracks ignored static-analysis error counts from baseline files — supporting PHPStan (`phpstan-baseline.neon` via `--phpstan-baseline`) and Psalm (`psalm-baseline.xml` via `--psalm-baseline`, counting `<code>` nodes or legacy `occurrences` attributes) — under an extensible `debt.tools` snapshot model. Both PHPStan and Psalm items are keyed by normalized repository-relative POSIX file paths (PHPStan global/pathless `ignoreErrors` rules count toward the project total as `1` per entry without inventing file keys), enforced via `--max-debt` / `--max-debt-increase`, and surfaced as `quality-notes/baseline-debt-increase` findings in GitLab Code Quality reports, SARIF 2.1.0 reports, and GitHub Actions annotations. Repeating `--phpstan-baseline` / `--psalm-baseline` (or passing an array in `phpstanBaseline` / `psalmBaseline`) sums all listed files into the respective tool entry (avoid overlapping fragments), and re-recording the same tool slug replaces that tool's entry while preserving other tools.
 
 ## Requirements
 
@@ -115,6 +115,7 @@ In the default `auto` mode, the action:
 | `clover-root` | `''` | Root path prefix to strip from Clover XML file paths (defaults to config or `--workspace`) |
 | `source` | `''` | PHP source files or directories to analyze (comma- or newline-separated) |
 | `phpstan-baseline` | `''` | PHPStan baseline NEON file paths for baseline debt tracking (comma- or newline-separated) |
+| `psalm-baseline` | `''` | Psalm baseline XML file paths for baseline debt tracking (comma- or newline-separated) |
 | `config` | `''` | Path to a `quality-notes.json` configuration file (optional) |
 | `base-branch` | `''` | Base branch name override (auto-detected from PR base or repository default branch) |
 | `strategy` | `''` | Baseline lookup strategy: `merge-base` or `direct` (defaults to config or `merge-base`) |
@@ -171,7 +172,7 @@ Place an optional `quality-notes.json` file at your Git repository root (or pass
 Discovery & path resolution:
 - When `--config` is omitted, all commands auto-discover `quality-notes.json` at the Git repository root (falling back to `--workspace` / current working directory outside a Git repo).
 - When a relative `--config=PATH` is passed, the current working directory is checked first, then the repository root.
-- Relative `clover`, `source`, `phpstanBaseline`, `gitlabCodequality`, `sarif`, and `markdownOut` paths resolve against the directory containing the configuration file (`backfill` keeps `clover` worktree-relative, and `cloverRoot` is a raw path prefix stripped from Clover `<file name="...">` paths). `phpstanBaseline` accepts either a single path string or a non-empty array of paths.
+- Relative `clover`, `source`, `phpstanBaseline`, `psalmBaseline`, `gitlabCodequality`, `sarif`, and `markdownOut` paths resolve against the directory containing the configuration file (`backfill` keeps `clover` worktree-relative, and `cloverRoot` is a raw path prefix stripped from Clover `<file name="...">` paths). `phpstanBaseline` and `psalmBaseline` each accept either a single path string or a non-empty array of paths.
 
 ```json
 {
@@ -179,6 +180,7 @@ Discovery & path resolution:
   "cloverRoot": "/app",
   "source": ["src"],
   "phpstanBaseline": "phpstan-baseline.neon",
+  "psalmBaseline": "psalm-baseline.xml",
   "baseBranch": "main",
   "strategy": "merge-base",
   "ref": "quality",
@@ -217,6 +219,7 @@ Options:
 - `--clover=CLOVER` — Path to the Clover XML file generated by PHPUnit
 - `--source=SOURCE` — PHP source file or directory to analyze for complexity and type coverage (repeatable)
 - `--phpstan-baseline=PATH` — Path to a PHPStan baseline NEON file to track baseline debt (repeatable)
+- `--psalm-baseline=PATH` — Path to a Psalm baseline XML file to track baseline debt (repeatable)
 - `-c, --commit=COMMIT` — Target commit ref to annotate (default: `HEAD`)
 - `-w, --workspace=WORKSPACE` — Root path to strip from relative file paths (default: current working directory)
 - `--clover-root=PATH` — Root path prefix to strip from Clover XML file paths (defaults to `--workspace`)
@@ -239,6 +242,7 @@ Options:
 - `--clover=CLOVER` — Path to the current Clover XML file generated by PHPUnit
 - `--source=SOURCE` — PHP source file or directory to analyze for complexity and type coverage (repeatable)
 - `--phpstan-baseline=PATH` — Path to a PHPStan baseline NEON file to track baseline debt (repeatable)
+- `--psalm-baseline=PATH` — Path to a Psalm baseline XML file to track baseline debt (repeatable)
 - `-b, --base=BASE` — Base branch or commit reference (default: `origin/main`)
 - `-s, --strategy=STRATEGY` — `merge-base` (default) or `direct`
 - `-w, --workspace=WORKSPACE` — Workspace root path (default: current working directory)
@@ -319,12 +323,13 @@ git log --show-notes=quality -n 5
 
 ### `backfill`
 
-Populate missing quality notes on recent commits or a double-/triple-dot commit range by checking out each commit in a temporary `git worktree` (without touching your working directory). Pass `--source=src` without `--command` for fast AST-only historical backfilling without running PHPUnit, or pass `--phpstan-baseline=phpstan-baseline.neon` alone to read baseline blobs directly via `git show` with zero worktree checkout:
+Populate missing quality notes on recent commits or a double-/triple-dot commit range by checking out each commit in a temporary `git worktree` (without touching your working directory). Pass `--source=src` without `--command` for fast AST-only historical backfilling without running PHPUnit, or pass `--phpstan-baseline=phpstan-baseline.neon` / `--psalm-baseline=psalm-baseline.xml` alone to read baseline blobs directly via `git show` with zero worktree checkout:
 
 ```bash
 bin/quality-notes backfill --limit=10 --push
 bin/quality-notes backfill --source=src --limit=50 --push
 bin/quality-notes backfill --phpstan-baseline=phpstan-baseline.neon --limit=50 --push
+bin/quality-notes backfill --psalm-baseline=psalm-baseline.xml --limit=50 --push
 bin/quality-notes backfill v0.1.0..v0.2.0 --command='XDEBUG_MODE=coverage vendor/bin/phpunit --coverage-clover=coverage.xml' --clover=coverage.xml --source=src --push
 ```
 
@@ -336,6 +341,7 @@ Options:
 - `-b, --branch=BRANCH` — Branch or commit reference to inspect (default: `HEAD`; cannot be combined with `<range>`)
 - `--source=SOURCE` — PHP source file or directory to analyze without running tests (repeatable)
 - `--phpstan-baseline=PATH` — Path to a PHPStan baseline NEON file to track baseline debt without running tests (repeatable; reads blobs directly via `git show` when `--source` and `--command` are omitted)
+- `--psalm-baseline=PATH` — Path to a Psalm baseline XML file to track baseline debt without running tests (repeatable; reads blobs directly via `git show` when `--source` and `--command` are omitted)
 - `-c, --command=COMMAND` — Shell command to generate the Clover XML file in the worktree (defaults to PHPUnit when `--source` is not used)
 - `--clover=CLOVER` — Relative path to the Clover XML file generated inside the worktree (default: `coverage.xml`)
 - `-f, --force` — Recompute and overwrite commits that already have the requested quality sections
@@ -357,6 +363,7 @@ Options:
 - `--clover=CLOVER` — Path to the current Clover XML file generated by PHPUnit
 - `--source=SOURCE` — PHP source file or directory to analyze for complexity and type coverage (repeatable)
 - `--phpstan-baseline=PATH` — Path to a PHPStan baseline NEON file to track baseline debt (repeatable)
+- `--psalm-baseline=PATH` — Path to a Psalm baseline XML file to track baseline debt (repeatable)
 - `--mode=MODE` — CI execution mode: `auto` (default), `compare`, or `record`
 - `--provider=PROVIDER` — CI provider: `auto` (default), `gitlab`, `github`, or `generic`
 - `-b, --base-branch=BRANCH` — Base branch name override (defaults to `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` / `CI_DEFAULT_BRANCH` on GitLab, `GITHUB_BASE_REF` / `main` on GitHub)
@@ -449,6 +456,7 @@ If your runners mirror container images in a private registry, override the `ima
 | `clover_root` | `''` | Root path prefix to strip from Clover XML file paths (defaults to config or `--workspace`) |
 | `source` | `''` | PHP source files or directories to analyze (comma- or newline-separated) |
 | `phpstan_baseline` | `''` | PHPStan baseline NEON file paths for baseline debt tracking (comma- or newline-separated) |
+| `psalm_baseline` | `''` | Psalm baseline XML file paths for baseline debt tracking (comma- or newline-separated) |
 | `config` | `''` | Path to a `quality-notes.json` configuration file (optional) |
 | `base_branch` | `''` | Base branch name override (defaults to MR target branch or `$CI_DEFAULT_BRANCH`) |
 | `strategy` | `''` | Baseline lookup strategy: `merge-base` or `direct` (defaults to config or `merge-base`) |

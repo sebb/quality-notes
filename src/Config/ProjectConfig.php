@@ -16,12 +16,14 @@ final readonly class ProjectConfig
     /**
      * @param ?list<string> $source
      * @param ?list<string> $phpstanBaseline
+     * @param ?list<string> $psalmBaseline
      */
     public function __construct(
         public ?string $clover = null,
         public ?string $cloverRoot = null,
         public ?array $source = null,
         public ?array $phpstanBaseline = null,
+        public ?array $psalmBaseline = null,
         public ?string $ref = null,
         public ?string $remote = null,
         public ?string $baseBranch = null,
@@ -56,18 +58,7 @@ final readonly class ProjectConfig
      */
     public function resolveSource(array $cliSource): array
     {
-        if ($cliSource !== []) {
-            return $cliSource;
-        }
-
-        if ($this->source === null) {
-            return [];
-        }
-
-        return array_map(
-            fn (string $entry): string => $this->resolveRelativeToBase($entry) ?? $entry,
-            $this->source,
-        );
+        return $this->resolvePathList($cliSource, $this->source);
     }
 
     /**
@@ -77,17 +68,38 @@ final readonly class ProjectConfig
      */
     public function resolvePhpStanBaselines(array $cliBaselines): array
     {
-        if ($cliBaselines !== []) {
-            return $cliBaselines;
+        return $this->resolvePathList($cliBaselines, $this->phpstanBaseline);
+    }
+
+    /**
+     * @param list<string> $cliBaselines
+     *
+     * @return list<string>
+     */
+    public function resolvePsalmBaselines(array $cliBaselines): array
+    {
+        return $this->resolvePathList($cliBaselines, $this->psalmBaseline);
+    }
+
+    /**
+     * @param list<string>  $cliPaths
+     * @param ?list<string> $configuredPaths
+     *
+     * @return list<string>
+     */
+    private function resolvePathList(array $cliPaths, ?array $configuredPaths): array
+    {
+        if ($cliPaths !== []) {
+            return $cliPaths;
         }
 
-        if ($this->phpstanBaseline === null) {
+        if ($configuredPaths === null) {
             return [];
         }
 
         return array_map(
             fn (string $entry): string => $this->resolveRelativeToBase($entry) ?? $entry,
-            $this->phpstanBaseline,
+            $configuredPaths,
         );
     }
 

@@ -32,6 +32,25 @@ final readonly class PathHelper
     }
 
     /**
+     * @return list<string>
+     */
+    public static function resolveWorkspaceRoots(?string $workspaceRoot): array
+    {
+        if ($workspaceRoot === null || trim($workspaceRoot) === '') {
+            return [];
+        }
+
+        $normalized = rtrim(self::normalizePath($workspaceRoot), '/');
+        $real = realpath($workspaceRoot);
+        $normalizedReal = $real !== false ? rtrim(self::normalizePath($real), '/') : null;
+
+        return array_values(array_unique(array_filter(
+            [$normalized, $normalizedReal],
+            static fn (?string $root): bool => $root !== null && $root !== '',
+        )));
+    }
+
+    /**
      * @return array{string, string}
      */
     private static function extractRootPrefix(string $posix): array
