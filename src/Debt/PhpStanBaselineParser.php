@@ -54,10 +54,6 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
         array &$activeStack,
         array &$loaded,
     ): ToolDebtSummary {
-        if (!is_file($filePath) || !is_readable($filePath)) {
-            throw new InvalidArgumentException(sprintf('PHPStan baseline file "%s" does not exist or is not readable.', $filePath));
-        }
-
         $canonicalPath = realpath($filePath) ?: $filePath;
         if (isset($activeStack[$canonicalPath])) {
             throw new InvalidArgumentException(sprintf('Circular include detected in PHPStan baseline "%s".', $filePath));
@@ -67,14 +63,14 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
             return new ToolDebtSummary(total: 0, items: []);
         }
 
+        $content = is_file($filePath) ? @file_get_contents($filePath) : false;
+        if ($content === false) {
+            throw new InvalidArgumentException(sprintf('PHPStan baseline file "%s" does not exist or is not readable.', $filePath));
+        }
+
         $activeStack[$canonicalPath] = true;
 
         try {
-            $content = file_get_contents($filePath);
-            if ($content === false) {
-                throw new InvalidArgumentException(sprintf('Failed to read PHPStan baseline file "%s".', $filePath));
-            }
-
             $decoded = $this->decodeNeon($content, $filePath);
             $loaded[$canonicalPath] = true;
             if ($decoded === null) {
@@ -450,11 +446,6 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
 
     private function normalizeRelativePath(string $path): string
     {
-        $normalized = PathHelper::normalizePath($path);
-        while (str_starts_with($normalized, './')) {
-            $normalized = substr($normalized, 2);
-        }
-
-        return $normalized;
+        return PathHelper::normalizePath($path);
     }
 }

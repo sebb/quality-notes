@@ -20,13 +20,9 @@ final readonly class PsalmBaselineParser implements BaselineParserInterface
 
     public function parseFile(string $filePath, ?string $workspaceRoot = null): ToolDebtSummary
     {
-        if (!is_file($filePath) || !is_readable($filePath)) {
-            throw new InvalidArgumentException(sprintf('Psalm baseline file "%s" does not exist or is not readable.', $filePath));
-        }
-
-        $content = file_get_contents($filePath);
+        $content = is_file($filePath) ? @file_get_contents($filePath) : false;
         if ($content === false) {
-            throw new InvalidArgumentException(sprintf('Failed to read Psalm baseline file "%s".', $filePath));
+            throw new InvalidArgumentException(sprintf('Psalm baseline file "%s" does not exist or is not readable.', $filePath));
         }
 
         return $this->parseXmlContent($content, PathHelper::resolveWorkspaceRoots($workspaceRoot), $filePath);
