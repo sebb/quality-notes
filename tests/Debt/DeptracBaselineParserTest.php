@@ -87,6 +87,34 @@ final class DeptracBaselineParserTest extends TestCase
         $noViolations = $parser->parseContent("deptrac:\n  skip_violations: []\n", 'deptrac.baseline.yaml');
         self::assertSame(0, $noViolations->total);
         self::assertSame([], $noViolations->items);
+
+        $emptyMap = $parser->parseContent("{}\n", 'deptrac.baseline.yaml');
+        self::assertSame(0, $emptyMap->total);
+        self::assertSame([], $emptyMap->items);
+    }
+
+    public function testNormalizesFileTokenOriginKeys(): void
+    {
+        $baselinePath = $this->tempDir . '/deptrac.baseline.yaml';
+        $absFile = $this->tempDir . '/src/Bootstrap.php';
+        $yaml = <<<YAML
+            deptrac:
+              skip_violations:
+                /src/Extension/Propagator/B3/_register.php:
+                  - App\\Container
+                "{$absFile}":
+                  - App\\Kernel
+                  - App\\Config
+            YAML;
+        file_put_contents($baselinePath, $yaml);
+
+        $summary = (new DeptracBaselineParser())->parseFile($baselinePath, $this->tempDir);
+
+        self::assertSame(3, $summary->total);
+        self::assertSame([
+            'src/Bootstrap.php' => 2,
+            'src/Extension/Propagator/B3/_register.php' => 1,
+        ], $summary->items);
     }
 
     public function testThrowsWhenFileIsMissingOrDirectory(): void
@@ -112,11 +140,13 @@ final class DeptracBaselineParserTest extends TestCase
         $cases = [
             ["deptrac:\n  skip_violations: [unclosed\n", 'Invalid YAML in Deptrac baseline'],
             ["\"scalar\"\n", 'must decode to a YAML map'],
+            ["- a\n- b\n", 'must decode to a YAML map'],
             ["deptrac: invalid\n", 'must have a "deptrac" map'],
             ["parameters: invalid\n", 'must have a "parameters" map'],
             ["deptrac:\n  skip_violations: invalid\n", 'must have a "skip_violations" map'],
             ["deptrac:\n  skip_violations:\n    0:\n      - App\\Bar\n", 'Invalid originating class key'],
             ["deptrac:\n  skip_violations:\n    '\\\\':\n      - App\\Bar\n", 'Invalid originating class key'],
+            ["deptrac:\n  skip_violations:\n    '/':\n      - App\\Bar\n", 'Invalid originating class key'],
             ["deptrac:\n  skip_violations:\n    App\\Foo: invalid\n", 'Invalid target dependency list'],
             ["deptrac:\n  skip_violations:\n    App\\Foo:\n      - ''\n", 'Invalid target dependency entry'],
         ];

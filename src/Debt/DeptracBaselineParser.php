@@ -6,6 +6,7 @@ namespace Sebb\QualityNotes\Debt;
 
 use Closure;
 use InvalidArgumentException;
+use Sebb\QualityNotes\Support\PathHelper;
 use Sebb\QualityNotes\Support\TextHelper;
 use Symfony\Component\Yaml\Exception\ParseException;
 use Symfony\Component\Yaml\Yaml;
@@ -29,7 +30,7 @@ final readonly class DeptracBaselineParser implements BaselineParserInterface
             throw new InvalidArgumentException(sprintf('Deptrac baseline file "%s" does not exist or is not readable.', $filePath));
         }
 
-        return $this->parseYamlContent($content, $filePath);
+        return $this->parseYamlContent($content, PathHelper::resolveWorkspaceRoots($workspaceRoot), $filePath);
     }
 
     /**
@@ -37,10 +38,13 @@ final readonly class DeptracBaselineParser implements BaselineParserInterface
      */
     public function parseContent(string $content, string $baselineRelativePath, ?Closure $includeLoader = null): ToolDebtSummary
     {
-        return $this->parseYamlContent($content, $baselineRelativePath);
+        return $this->parseYamlContent($content, [], $baselineRelativePath);
     }
 
-    private function parseYamlContent(string $content, string $sourceLabel): ToolDebtSummary
+    /**
+     * @param list<string> $workspaceRoots
+     */
+    private function parseYamlContent(string $content, array $workspaceRoots, string $sourceLabel): ToolDebtSummary
     {
         $decoded = $this->decodeYaml($content, $sourceLabel);
         if ($decoded === null) {
@@ -56,7 +60,7 @@ final readonly class DeptracBaselineParser implements BaselineParserInterface
                 continue;
             }
 
-            $this->accumulateSkipViolations($skipViolations, $sourceLabel, $total, $items);
+            $this->accumulateSkipViolations($skipViolations, $workspaceRoots, $sourceLabel, $total, $items);
         }
 
         ksort($items);
@@ -81,7 +85,7 @@ final readonly class DeptracBaselineParser implements BaselineParserInterface
             return null;
         }
 
-        if (!is_array($decoded)) {
+        if (!is_array($decoded) || ($decoded !== [] && array_is_list($decoded))) {
             throw new InvalidArgumentException(sprintf('Deptrac baseline "%s" must decode to a YAML map.', $sourceLabel));
         }
 
@@ -118,23 +122,18 @@ final readonly class DeptracBaselineParser implements BaselineParserInterface
 
     /**
      * @param array<array-key, mixed> $skipViolations
+     * @param list<string>            $workspaceRoots
      * @param array<string, int>      $items
      */
     private function accumulateSkipViolations(
         array $skipViolations,
+        array $workspaceRoots,
         string $sourceLabel,
         int &$total,
         array &$items,
     ): void {
         foreach ($skipViolations as $originFqcn => $targets) {
-            if (!is_string($originFqcn)) {
-                throw new InvalidArgumentException(sprintf('Invalid originating class key in Deptrac baseline "%s".', $sourceLabel));
-            }
-
-            $normalizedKey = ltrim(trim($originFqcn), '\\');
-            if ($normalizedKey === '') {
-                throw new InvalidArgumentException(sprintf('Invalid originating class key in Deptrac baseline "%s".', $sourceLabel));
-            }
+            $normalizedKey = $this->normalizeOriginKey($originFqcn, $workspaceRoots, $sourceLabel);
 
             if ($targets === null) {
                 continue;
@@ -150,6 +149,45 @@ final readonly class DeptracBaselineParser implements BaselineParserInterface
                 $items[$normalizedKey] = ($items[$normalizedKey] ?? 0) + $count;
             }
         }
+    }
+
+    /**
+     * @param list<string> $workspaceRoots
+     */
+    private function normalizeOriginKey(int|string $originKey, array $workspaceRoots, string $sourceLabel): string
+    {
+        if (!is_string($originKey)) {
+            throw new InvalidArgumentException(sprintf('Invalid originating class key in Deptrac baseline "%s".', $sourceLabel));
+        }
+
+        $trimmed = trim($originKey);
+        $isFileToken = !str_contains($trimmed, '\\') && (str_ends_with($trimmed, '.php') || str_contains($trimmed, '/'));
+        $normalized = $isFileToken
+            ? $this->normalizeFileTokenPath($trimmed, $workspaceRoots)
+            : ltrim($trimmed, '\\');
+
+        if ($normalized === '' || $normalized === '.') {
+            throw new InvalidArgumentException(sprintf('Invalid originating class key in Deptrac baseline "%s".', $sourceLabel));
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * @param list<string> $workspaceRoots
+     */
+    private function normalizeFileTokenPath(string $rawPath, array $workspaceRoots): string
+    {
+        $normalized = PathHelper::normalizePath($rawPath);
+
+        foreach ($workspaceRoots as $root) {
+            $prefix = $root . '/';
+            if (str_starts_with($normalized, $prefix)) {
+                return substr($normalized, strlen($prefix));
+            }
+        }
+
+        return ltrim($normalized, '/');
     }
 
     /**
