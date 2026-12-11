@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sebb\QualityNotes\Debt;
 
+use Closure;
 use InvalidArgumentException;
 use Sebb\QualityNotes\Support\PathHelper;
 use SimpleXMLElement;
@@ -31,7 +32,10 @@ final readonly class PsalmBaselineParser implements BaselineParserInterface
         return $this->parseXmlContent($content, PathHelper::resolveWorkspaceRoots($workspaceRoot), $filePath);
     }
 
-    public function parseContent(string $content, string $baselineRelativePath): ToolDebtSummary
+    /**
+     * @param ?Closure(string): ?string $includeLoader
+     */
+    public function parseContent(string $content, string $baselineRelativePath, ?Closure $includeLoader = null): ToolDebtSummary
     {
         return $this->parseXmlContent($content, [], $baselineRelativePath);
     }

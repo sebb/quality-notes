@@ -146,8 +146,10 @@ final readonly class CiCommand
             $effectiveClover = $projectConfig->resolveClover($clover);
             $effectiveCloverRoot = $projectConfig->resolveCloverRoot($cloverRoot);
             $effectiveSource = $projectConfig->resolveSource($source);
-            $effectivePhpStanBaselines = $projectConfig->resolvePhpStanBaselines($phpstanBaseline);
-            $effectivePsalmBaselines = $projectConfig->resolvePsalmBaselines($psalmBaseline);
+            $effectiveBaselines = $projectConfig->resolveBaselines([
+                'phpstan' => $phpstanBaseline,
+                'psalm' => $psalmBaseline,
+            ]);
             $effectiveRemote = $projectConfig->resolveRemote($remote);
             $effectiveBaseBranch = $projectConfig->resolveBaseBranch($baseBranch);
             $effectiveStrategy = $projectConfig->resolveStrategy($strategy);
@@ -169,7 +171,7 @@ final readonly class CiCommand
                 maxDebt: $maxDebt,
                 maxDebtIncrease: $maxDebtIncrease,
             );
-            $hasDebt = $effectivePhpStanBaselines !== [] || $effectivePsalmBaselines !== [];
+            $hasDebt = $effectiveBaselines !== [];
             if ($shouldCompare) {
                 $gates->validate($effectiveClover !== null, $effectiveSource !== [], $hasDebt);
             }
@@ -178,8 +180,7 @@ final readonly class CiCommand
                 $effectiveSource,
                 $effectiveWorkspace,
                 $effectiveCloverRoot,
-                $effectivePhpStanBaselines,
-                $effectivePsalmBaselines,
+                $effectiveBaselines,
             );
         } catch (Throwable $e) {
             $errorOutput->writeln(sprintf('<error>%s</error>', $e->getMessage()));

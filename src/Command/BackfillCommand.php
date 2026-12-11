@@ -6,10 +6,8 @@ namespace Sebb\QualityNotes\Command;
 
 use InvalidArgumentException;
 use Sebb\QualityNotes\Config\ProjectConfigLoader;
+use Sebb\QualityNotes\Debt\BaselineDebtCollector;
 use Sebb\QualityNotes\Debt\DebtSummary;
-use Sebb\QualityNotes\Debt\PhpStanBaselineParser;
-use Sebb\QualityNotes\Debt\PsalmBaselineParser;
-use Sebb\QualityNotes\Debt\ToolDebtSummary;
 use Sebb\QualityNotes\Git\GitNotesStorage;
 use Sebb\QualityNotes\Git\GitNotesStorageFactoryInterface;
 use Sebb\QualityNotes\Git\HistoryEntry;
@@ -36,8 +34,7 @@ final readonly class BackfillCommand
         private SnapshotAssembler $snapshotAssembler,
         private GitNotesStorageFactoryInterface $storageFactory,
         private ProjectConfigLoader $configLoader,
-        private PhpStanBaselineParser $phpStanBaselineParser,
-        private PsalmBaselineParser $psalmBaselineParser,
+        private BaselineDebtCollector $baselineDebtCollector,
     ) {
     }
 
@@ -83,12 +80,14 @@ final readonly class BackfillCommand
         try {
             $projectConfig = $this->configLoader->load($config, $repositoryRoot);
             $effectiveSource = $projectConfig->resolveSource($source);
-            $effectivePhpStanBaselines = $projectConfig->resolvePhpStanBaselines($phpstanBaseline);
-            $effectivePsalmBaselines = $projectConfig->resolvePsalmBaselines($psalmBaseline);
+            $effectiveBaselines = $projectConfig->resolveBaselines([
+                'phpstan' => $phpstanBaseline,
+                'psalm' => $psalmBaseline,
+            ]);
             $effectiveClover = $projectConfig->resolveBackfillClover($clover);
             $effectiveRef = $projectConfig->resolveRef($ref);
             $effectiveRemote = $projectConfig->resolveRemote($remote);
-            $normalizedBaselinesByTool = $this->normalizeBaselinesByTool($effectivePhpStanBaselines, $effectivePsalmBaselines, $repositoryRoot);
+            $normalizedBaselinesByTool = $this->normalizeBaselinesByTool($effectiveBaselines, $repositoryRoot);
             $runAst = $effectiveSource !== [];
             $runDebt = $normalizedBaselinesByTool !== [];
             $runCoverage = (!$runAst && !$runDebt) || $command !== null;
@@ -424,69 +423,22 @@ final readonly class BackfillCommand
      */
     private function collectDebtFromGit(GitNotesStorage $storage, string $commitSha, array $normalizedBaselinesByTool): ?DebtSummary
     {
-        $tools = [];
-        foreach ($normalizedBaselinesByTool as $toolSlug => $baselinePaths) {
-            $toolSummary = $this->collectToolDebtFromGit($toolSlug, $baselinePaths, $storage, $commitSha);
-            if ($toolSummary !== null) {
-                $tools[$toolSlug] = $toolSummary;
-            }
-        }
+        $contentLoader = static fn (string $relativePath): ?string => $storage->readFileAtCommit($commitSha, $relativePath);
 
-        if ($tools === []) {
-            return null;
-        }
-
-        ksort($tools);
-
-        return new DebtSummary(tools: $tools);
+        return $this->baselineDebtCollector->collectFromLoader($normalizedBaselinesByTool, $contentLoader);
     }
 
     /**
-     * @param list<string> $baselinePaths
-     */
-    private function collectToolDebtFromGit(
-        string $toolSlug,
-        array $baselinePaths,
-        GitNotesStorage $storage,
-        string $commitSha,
-    ): ?ToolDebtSummary {
-        $combined = null;
-        $includeLoader = static fn (string $relativePath): ?string => $storage->readFileAtCommit($commitSha, $relativePath);
-
-        foreach ($baselinePaths as $baselinePath) {
-            $content = $storage->readFileAtCommit($commitSha, $baselinePath);
-            if ($content === null) {
-                continue;
-            }
-
-            $parsed = $toolSlug === $this->phpStanBaselineParser->toolSlug()
-                ? $this->phpStanBaselineParser->parseContent($content, $baselinePath, $includeLoader)
-                : $this->psalmBaselineParser->parseContent($content, $baselinePath);
-            $combined = $combined === null ? $parsed : $combined->add($parsed);
-        }
-
-        return $combined;
-    }
-
-    /**
-     * @param list<string> $phpStanBaselines
-     * @param list<string> $psalmBaselines
+     * @param array<string, list<string>> $baselinesByTool
      *
      * @return array<string, list<string>>
      */
-    private function normalizeBaselinesByTool(array $phpStanBaselines, array $psalmBaselines, string $repositoryRoot): array
+    private function normalizeBaselinesByTool(array $baselinesByTool, string $repositoryRoot): array
     {
-        $byTool = [];
-
-        if ($phpStanBaselines !== []) {
-            $byTool[$this->phpStanBaselineParser->toolSlug()] = $this->normalizeSourcePaths($phpStanBaselines, $repositoryRoot);
-        }
-
-        if ($psalmBaselines !== []) {
-            $byTool[$this->psalmBaselineParser->toolSlug()] = $this->normalizeSourcePaths($psalmBaselines, $repositoryRoot);
-        }
-
-        return $byTool;
+        return array_map(
+            fn (array $paths): array => $this->normalizeSourcePaths($paths, $repositoryRoot),
+            $baselinesByTool,
+        );
     }
 
     private function generateWorktreeClover(

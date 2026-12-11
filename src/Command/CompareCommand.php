@@ -116,8 +116,10 @@ final readonly class CompareCommand
             $effectiveClover = $projectConfig->resolveClover($clover);
             $effectiveCloverRoot = $projectConfig->resolveCloverRoot($cloverRoot);
             $effectiveSource = $projectConfig->resolveSource($source);
-            $effectivePhpStanBaselines = $projectConfig->resolvePhpStanBaselines($phpstanBaseline);
-            $effectivePsalmBaselines = $projectConfig->resolvePsalmBaselines($psalmBaseline);
+            $effectiveBaselines = $projectConfig->resolveBaselines([
+                'phpstan' => $phpstanBaseline,
+                'psalm' => $psalmBaseline,
+            ]);
             $effectiveRemote = $projectConfig->resolveRemote($remote);
             $effectiveBase = $projectConfig->resolveCompareBase($base, $effectiveRemote);
             $effectiveStrategy = $projectConfig->resolveStrategy($strategy);
@@ -138,15 +140,14 @@ final readonly class CompareCommand
                 maxDebt: $maxDebt,
                 maxDebtIncrease: $maxDebtIncrease,
             );
-            $hasDebt = $effectivePhpStanBaselines !== [] || $effectivePsalmBaselines !== [];
+            $hasDebt = $effectiveBaselines !== [];
             $gates->validate($effectiveClover !== null, $effectiveSource !== [], $hasDebt);
             $snapshot = $this->snapshotAssembler->collect(
                 $effectiveClover,
                 $effectiveSource,
                 $effectiveWorkspace,
                 $effectiveCloverRoot,
-                $effectivePhpStanBaselines,
-                $effectivePsalmBaselines,
+                $effectiveBaselines,
             );
         } catch (Throwable $e) {
             $errorOutput->writeln(sprintf('<error>%s</error>', $e->getMessage()));

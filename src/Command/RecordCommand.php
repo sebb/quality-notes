@@ -70,8 +70,10 @@ final readonly class RecordCommand
             $effectiveClover = $projectConfig->resolveClover($clover);
             $effectiveCloverRoot = $projectConfig->resolveCloverRoot($cloverRoot);
             $effectiveSource = $projectConfig->resolveSource($source);
-            $effectivePhpStanBaselines = $projectConfig->resolvePhpStanBaselines($phpstanBaseline);
-            $effectivePsalmBaselines = $projectConfig->resolvePsalmBaselines($psalmBaseline);
+            $effectiveBaselines = $projectConfig->resolveBaselines([
+                'phpstan' => $phpstanBaseline,
+                'psalm' => $psalmBaseline,
+            ]);
             $effectiveRef = $projectConfig->resolveRef($ref);
             $effectiveRemote = $projectConfig->resolveRemote($remote);
             $snapshot = $this->snapshotAssembler->collect(
@@ -79,8 +81,7 @@ final readonly class RecordCommand
                 $effectiveSource,
                 $effectiveWorkspace,
                 $effectiveCloverRoot,
-                $effectivePhpStanBaselines,
-                $effectivePsalmBaselines,
+                $effectiveBaselines,
             );
         } catch (Throwable $e) {
             $output->writeln(sprintf('<error>%s</error>', $e->getMessage()));

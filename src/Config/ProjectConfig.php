@@ -14,16 +14,14 @@ final readonly class ProjectConfig
     public const string DEFAULT_FILENAME = 'quality-notes.json';
 
     /**
-     * @param ?list<string> $source
-     * @param ?list<string> $phpstanBaseline
-     * @param ?list<string> $psalmBaseline
+     * @param ?list<string>               $source
+     * @param array<string, list<string>> $baselines
      */
     public function __construct(
         public ?string $clover = null,
         public ?string $cloverRoot = null,
         public ?array $source = null,
-        public ?array $phpstanBaseline = null,
-        public ?array $psalmBaseline = null,
+        public array $baselines = [],
         public ?string $ref = null,
         public ?string $remote = null,
         public ?string $baseBranch = null,
@@ -62,23 +60,24 @@ final readonly class ProjectConfig
     }
 
     /**
-     * @param list<string> $cliBaselines
+     * @param array<string, list<string>> $cliBaselinesByTool
      *
-     * @return list<string>
+     * @return array<string, list<string>>
      */
-    public function resolvePhpStanBaselines(array $cliBaselines): array
+    public function resolveBaselines(array $cliBaselinesByTool): array
     {
-        return $this->resolvePathList($cliBaselines, $this->phpstanBaseline);
-    }
+        $toolSlugs = array_values(array_unique([...array_keys($this->baselines), ...array_keys($cliBaselinesByTool)]));
+        sort($toolSlugs);
 
-    /**
-     * @param list<string> $cliBaselines
-     *
-     * @return list<string>
-     */
-    public function resolvePsalmBaselines(array $cliBaselines): array
-    {
-        return $this->resolvePathList($cliBaselines, $this->psalmBaseline);
+        $resolved = [];
+        foreach ($toolSlugs as $toolSlug) {
+            $paths = $this->resolvePathList($cliBaselinesByTool[$toolSlug] ?? [], $this->baselines[$toolSlug] ?? null);
+            if ($paths !== []) {
+                $resolved[$toolSlug] = $paths;
+            }
+        }
+
+        return $resolved;
     }
 
     /**
