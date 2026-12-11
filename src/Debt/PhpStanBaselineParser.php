@@ -9,6 +9,7 @@ use InvalidArgumentException;
 use Nette\Neon\Exception as NeonException;
 use Nette\Neon\Neon;
 use Sebb\QualityNotes\Support\PathHelper;
+use Sebb\QualityNotes\Support\TextHelper;
 
 final readonly class PhpStanBaselineParser implements BaselineParserInterface
 {
@@ -122,9 +123,7 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
      */
     private function decodeNeon(string $content, string $sourceLabel): ?array
     {
-        if (str_starts_with($content, "\xEF\xBB\xBF")) {
-            $content = substr($content, 3);
-        }
+        $content = TextHelper::stripUtf8Bom($content);
 
         try {
             $decoded = Neon::decode($content);

@@ -7,6 +7,7 @@ namespace Sebb\QualityNotes\Debt;
 use Closure;
 use InvalidArgumentException;
 use Sebb\QualityNotes\Support\PathHelper;
+use Sebb\QualityNotes\Support\TextHelper;
 use SimpleXMLElement;
 
 final readonly class PsalmBaselineParser implements BaselineParserInterface
@@ -68,9 +69,7 @@ final readonly class PsalmBaselineParser implements BaselineParserInterface
 
     private function loadXml(string $content, string $sourceLabel): SimpleXMLElement
     {
-        if (str_starts_with($content, "\xEF\xBB\xBF")) {
-            $content = substr($content, 3);
-        }
+        $content = TextHelper::stripUtf8Bom($content);
 
         $previousUseErrors = libxml_use_internal_errors(true);
         try {
