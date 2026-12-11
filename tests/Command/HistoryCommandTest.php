@@ -573,8 +573,11 @@ final class HistoryCommandTest extends TestCase
         $display = $tester->getDisplay();
         self::assertStringContainsString('Debt', $display);
         self::assertStringContainsString('Debt Δ', $display);
-        self::assertStringContainsString('7', $display);
-        self::assertStringContainsString('-3', $display);
+
+        $rows1 = $this->parseHistoryRowsBySubject($display);
+        self::assertSame(['N/A', '-'], array_slice($rows1['Commit 0 no debt'], 5, 2));
+        self::assertSame(['10', '-'], array_slice($rows1['Commit 1 debt'], 5, 2));
+        self::assertSame(['7', '-3'], array_slice($rows1['Commit 2 debt reduced'], 5, 2));
 
         // Multi-tool previous note (phpstan: 10, psalm: 8) -> single-tool current (phpstan: 7) renders -3, not -11
         $this->commitSnapshot('d3.txt', 'Commit 3 multi-tool base', $storage, new QualitySnapshot(
@@ -594,10 +597,9 @@ final class HistoryCommandTest extends TestCase
             '--limit' => '3',
             '--no-fetch' => true,
         ]));
-        $scopedDisplay = $tester->getDisplay();
-        self::assertStringContainsString('-3', $scopedDisplay);
-        self::assertStringNotContainsString('-11', $scopedDisplay);
-        self::assertStringNotContainsString('-5', $scopedDisplay);
+        $rows2 = $this->parseHistoryRowsBySubject($tester->getDisplay());
+        self::assertSame(['7', '-3'], array_slice($rows2['Commit 4 phpstan only'], 2, 2));
+        self::assertSame(['2', '-'], array_slice($rows2['Commit 5 disjoint tool'], 2, 2));
 
         // Tool-less DebtSummary entries still compute total delta
         $this->commitSnapshot('d6.txt', 'Commit 6 empty tools base', $storage, new QualitySnapshot(
@@ -610,6 +612,32 @@ final class HistoryCommandTest extends TestCase
             '--limit' => '2',
             '--no-fetch' => true,
         ]));
-        self::assertStringContainsString('-3', $tester->getDisplay());
+        $rows3 = $this->parseHistoryRowsBySubject($tester->getDisplay());
+        self::assertSame(['4', '-'], array_slice($rows3['Commit 6 empty tools base'], 2, 2));
+        self::assertSame(['1', '-3'], array_slice($rows3['Commit 7 empty tools curr'], 2, 2));
+    }
+
+    /**
+     * @return array<string, list<string>>
+     */
+    private function parseHistoryRowsBySubject(string $output): array
+    {
+        $rows = [];
+        foreach (explode("\n", $output) as $line) {
+            $trimmed = trim($line);
+            if (!str_starts_with($trimmed, '|')) {
+                continue;
+            }
+
+            $cells = array_map('trim', explode('|', trim($trimmed, '|')));
+            if ($cells[0] === 'Commit') {
+                continue;
+            }
+
+            $subject = $cells[count($cells) - 1];
+            $rows[$subject] = $cells;
+        }
+
+        return $rows;
     }
 }
