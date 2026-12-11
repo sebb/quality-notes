@@ -124,23 +124,27 @@ final readonly class HistoryCommand
      */
     private function detectVisibleSections(array $entries): array
     {
-        $hasCoverage = false;
-        $hasComplexity = false;
-        $hasTypes = false;
-        $hasDebt = false;
-
-        foreach ($entries as $entry) {
-            $hasCoverage = $hasCoverage || $entry->snapshot?->coverage !== null;
-            $hasComplexity = $hasComplexity || $entry->snapshot?->complexity !== null;
-            $hasTypes = $hasTypes || $entry->snapshot?->types !== null;
-            $hasDebt = $hasDebt || $entry->snapshot?->debt !== null;
-        }
+        $hasCoverage = $this->hasSectionInEntries($entries, MetricSection::Coverage);
+        $hasComplexity = $this->hasSectionInEntries($entries, MetricSection::Complexity);
+        $hasTypes = $this->hasSectionInEntries($entries, MetricSection::Types);
+        $hasDebt = $this->hasSectionInEntries($entries, MetricSection::Debt);
 
         if (!$hasCoverage && !$hasComplexity && !$hasTypes && !$hasDebt) {
             $hasCoverage = true;
         }
 
         return [$hasCoverage, $hasComplexity, $hasTypes, $hasDebt];
+    }
+
+    /**
+     * @param list<HistoryEntry> $entries
+     */
+    private function hasSectionInEntries(array $entries, MetricSection $section): bool
+    {
+        return array_any(
+            $entries,
+            static fn (HistoryEntry $entry): bool => $entry->snapshot?->hasSection($section) ?? false,
+        );
     }
 
     /**

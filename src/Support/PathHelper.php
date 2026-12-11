@@ -16,34 +16,11 @@ final readonly class PathHelper
      */
     public static function normalizePath(string $path): string
     {
-        $posix = str_replace('\\', '/', $path);
-        $prefix = '';
-
-        if (preg_match('/^([a-zA-Z]:)\/(.*)$/', $posix, $matches) === 1) {
-            $prefix = $matches[1] . '/';
-            $posix = $matches[2];
-        } elseif (str_starts_with($posix, '/')) {
-            $prefix = '/';
-            $posix = ltrim($posix, '/');
-        }
+        [$prefix, $relative] = self::extractRootPrefix(str_replace('\\', '/', $path));
 
         $segments = [];
-        foreach (explode('/', $posix) as $segment) {
-            if ($segment === '' || $segment === '.') {
-                continue;
-            }
-
-            if ($segment === '..') {
-                if ($segments !== [] && end($segments) !== '..') {
-                    array_pop($segments);
-                } elseif ($prefix === '') {
-                    $segments[] = '..';
-                }
-
-                continue;
-            }
-
-            $segments[] = $segment;
+        foreach (explode('/', $relative) as $segment) {
+            self::applySegment($segments, $segment, $prefix !== '');
         }
 
         $joined = implode('/', $segments);
@@ -52,5 +29,47 @@ final readonly class PathHelper
         }
 
         return $joined !== '' ? $joined : '.';
+    }
+
+    /**
+     * @return array{string, string}
+     */
+    private static function extractRootPrefix(string $posix): array
+    {
+        if (preg_match('/^([a-zA-Z]:)\/(.*)$/', $posix, $matches) === 1) {
+            return [$matches[1] . '/', $matches[2]];
+        }
+
+        if (str_starts_with($posix, '/')) {
+            return ['/', ltrim($posix, '/')];
+        }
+
+        return ['', $posix];
+    }
+
+    /**
+     * @param list<string> $segments
+     */
+    private static function applySegment(array &$segments, string $segment, bool $isAbsolute): void
+    {
+        if ($segment === '' || $segment === '.') {
+            return;
+        }
+
+        if ($segment !== '..') {
+            $segments[] = $segment;
+
+            return;
+        }
+
+        if ($segments !== [] && end($segments) !== '..') {
+            array_pop($segments);
+
+            return;
+        }
+
+        if (!$isAbsolute) {
+            $segments[] = '..';
+        }
     }
 }

@@ -63,19 +63,7 @@ final readonly class QualitySnapshot
         }
 
         if ($this->complexity !== null && $this->types !== null) {
-            $mixedSuffix = ($this->types->project->mixed ?? 0) > 0
-                ? sprintf(', %d mixed', $this->types->project->mixed)
-                : '';
-
-            $details[] = sprintf(
-                'cognitive max %d / avg %.2f, types %.2f%% (%d/%d%s)',
-                $this->complexity->project->cognitive->max,
-                $this->complexity->project->cognitive->avg,
-                $this->types->project->percentage,
-                $this->types->project->typed,
-                $this->types->project->total,
-                $mixedSuffix,
-            );
+            $details[] = $this->formatAstSummary($this->complexity, $this->types);
         }
 
         if ($this->debt !== null) {
@@ -87,27 +75,55 @@ final readonly class QualitySnapshot
 
     public function merge(self $incoming): self
     {
-        if (
-            $this->version < 1
-            || $this->version > self::CURRENT_VERSION
-            || $incoming->version < 1
-            || $incoming->version > self::CURRENT_VERSION
-        ) {
-            throw new RuntimeException(sprintf('Cannot merge quality note with unsupported schema version (existing: %d, incoming: %d, supported: 1..%d).', $this->version, $incoming->version, self::CURRENT_VERSION));
-        }
-
-        $mergedDebt = match (true) {
-            $this->debt !== null && $incoming->debt !== null => $this->debt->merge($incoming->debt),
-            default => $incoming->debt ?? $this->debt,
-        };
+        $this->assertMergeable($incoming);
 
         return new self(
             version: max($this->version, $incoming->version),
             coverage: $incoming->coverage ?? $this->coverage,
             complexity: $incoming->complexity ?? $this->complexity,
             types: $incoming->types ?? $this->types,
-            debt: $mergedDebt,
+            debt: $this->mergeDebt($incoming->debt),
             extra: array_replace($this->extra, $incoming->extra),
+        );
+    }
+
+    private function assertMergeable(self $incoming): void
+    {
+        $minVersion = 1;
+        $maxVersion = self::CURRENT_VERSION;
+        $valid = $this->version >= $minVersion
+            && $this->version <= $maxVersion
+            && $incoming->version >= $minVersion
+            && $incoming->version <= $maxVersion;
+
+        if (!$valid) {
+            throw new RuntimeException(sprintf('Cannot merge quality note with unsupported schema version (existing: %d, incoming: %d, supported: 1..%d).', $this->version, $incoming->version, self::CURRENT_VERSION));
+        }
+    }
+
+    private function mergeDebt(?DebtSummary $incoming): ?DebtSummary
+    {
+        if ($this->debt === null || $incoming === null) {
+            return $incoming ?? $this->debt;
+        }
+
+        return $this->debt->merge($incoming);
+    }
+
+    private function formatAstSummary(ComplexitySummary $complexity, TypeCoverageSummary $types): string
+    {
+        $mixedSuffix = ($types->project->mixed ?? 0) > 0
+            ? sprintf(', %d mixed', $types->project->mixed)
+            : '';
+
+        return sprintf(
+            'cognitive max %d / avg %.2f, types %.2f%% (%d/%d%s)',
+            $complexity->project->cognitive->max,
+            $complexity->project->cognitive->avg,
+            $types->project->percentage,
+            $types->project->typed,
+            $types->project->total,
+            $mixedSuffix,
         );
     }
 

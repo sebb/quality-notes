@@ -322,7 +322,7 @@ final readonly class BackfillCommand
         $existingSources = $runAst ? $this->resolveWorktreeSources($normalizedSources, $worktreeDir) : [];
         $debtSummary = $runDebt ? $this->collectDebtFromGit($storage, $entry->commitSha, $normalizedBaselines) : null;
 
-        if ($runAst && $existingSources === [] && !$runCoverage && $debtSummary === null) {
+        if ($this->shouldSkipMissingSourcesCommit($runAst, $runCoverage, $existingSources, $debtSummary)) {
             $output->writeln(sprintf(
                 '<comment>Skipping %s (%s): none of the specified source paths exist at this commit.</comment>',
                 $entry->shortSha,
@@ -332,6 +332,30 @@ final readonly class BackfillCommand
             return null;
         }
 
+        return $this->buildWorktreeSnapshot($cloverPath, $existingSources, $worktreeDir, $debtSummary);
+    }
+
+    /**
+     * @param list<string> $existingSources
+     */
+    private function shouldSkipMissingSourcesCommit(
+        bool $runAst,
+        bool $runCoverage,
+        array $existingSources,
+        ?DebtSummary $debtSummary,
+    ): bool {
+        return $runAst && $existingSources === [] && !$runCoverage && $debtSummary === null;
+    }
+
+    /**
+     * @param list<string> $existingSources
+     */
+    private function buildWorktreeSnapshot(
+        ?string $cloverPath,
+        array $existingSources,
+        string $worktreeDir,
+        ?DebtSummary $debtSummary,
+    ): QualitySnapshot {
         $snapshot = ($cloverPath !== null || $existingSources !== [])
             ? $this->snapshotAssembler->collect($cloverPath, $existingSources, $worktreeDir)
             : new QualitySnapshot();

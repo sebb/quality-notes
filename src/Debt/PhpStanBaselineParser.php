@@ -179,6 +179,15 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
         $items = [];
 
         foreach ($ignoreErrors as $entry) {
+            if (is_string($entry)) {
+                ++$total;
+                continue;
+            }
+
+            if (!is_array($entry)) {
+                throw new InvalidArgumentException(sprintf('Invalid ignoreErrors entry in PHPStan baseline "%s".', $sourceLabel));
+            }
+
             $this->accumulateIgnoreEntry($entry, $baseDir, $workspaceRoots, $sourceLabel, $total, $items);
         }
 
@@ -188,35 +197,19 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
     }
 
     /**
-     * @param list<string>       $workspaceRoots
-     * @param array<string, int> $items
+     * @param array<array-key, mixed> $entry
+     * @param list<string>            $workspaceRoots
+     * @param array<string, int>      $items
      */
     private function accumulateIgnoreEntry(
-        mixed $entry,
+        array $entry,
         string $baseDir,
         array $workspaceRoots,
         string $sourceLabel,
         int &$total,
         array &$items,
     ): void {
-        if (is_string($entry)) {
-            ++$total;
-
-            return;
-        }
-
-        if (!is_array($entry)) {
-            throw new InvalidArgumentException(sprintf('Invalid ignoreErrors entry in PHPStan baseline "%s".', $sourceLabel));
-        }
-
-        if (
-            array_key_exists('paths', $entry)
-            && $entry['paths'] !== null
-            && array_key_exists('count', $entry)
-            && $entry['count'] !== null
-        ) {
-            throw new InvalidArgumentException(sprintf('PHPStan baseline "%s" cannot combine "paths" with "count" in an ignoreErrors entry.', $sourceLabel));
-        }
+        $this->assertNoPathsWithCount($entry, $sourceLabel);
 
         $count = $this->parseEntryCount($entry, $sourceLabel);
         $paths = $this->parseEntryPaths($entry, $sourceLabel);
@@ -234,6 +227,21 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
             if ($count > 0) {
                 $items[$normalized] = ($items[$normalized] ?? 0) + $count;
             }
+        }
+    }
+
+    /**
+     * @param array<array-key, mixed> $entry
+     */
+    private function assertNoPathsWithCount(array $entry, string $sourceLabel): void
+    {
+        if (
+            array_key_exists('paths', $entry)
+            && $entry['paths'] !== null
+            && array_key_exists('count', $entry)
+            && $entry['count'] !== null
+        ) {
+            throw new InvalidArgumentException(sprintf('PHPStan baseline "%s" cannot combine "paths" with "count" in an ignoreErrors entry.', $sourceLabel));
         }
     }
 

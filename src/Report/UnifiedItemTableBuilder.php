@@ -17,14 +17,8 @@ final readonly class UnifiedItemTableBuilder
     public function build(QualityDiff $diff, float $newFileCoverageThreshold = 0.0): array
     {
         $pathToItemKeys = $this->buildPathToItemKeys($diff->metadata);
-        $baseNames = array_values(array_unique(array_merge(
-            array_keys($diff->coverage->changedItems ?? []),
-            array_keys($diff->complexity->changedItems ?? []),
-            array_keys($diff->types->changedItems ?? []),
-        )));
-
         $names = $this->mergeDebtRowNames(
-            $baseNames,
+            $this->collectBaseChangedNames($diff),
             $diff->debt->changedItems ?? [],
             $pathToItemKeys,
         );
@@ -39,18 +33,7 @@ final readonly class UnifiedItemTableBuilder
         $rows = [];
         foreach ($names as $name) {
             $debtKey = $this->resolveDebtKeyForRow($name, $diff->metadata, $pathToItemKeys, $changedDebtItems, $currentDebtItems);
-
-            $rows[] = new UnifiedItemRow(
-                name: $name,
-                coverageDiff: $diff->coverage->changedItems[$name] ?? null,
-                currentCoverage: $diff->coverage->current->items[$name] ?? null,
-                complexityDiff: $diff->complexity->changedItems[$name] ?? null,
-                currentComplexity: $diff->complexity->current->items[$name] ?? null,
-                typesDiff: $diff->types->changedItems[$name] ?? null,
-                currentTypes: $diff->types->current->items[$name] ?? null,
-                debtDiff: $debtKey !== null ? ($changedDebtItems[$debtKey] ?? null) : null,
-                currentDebt: $debtKey !== null ? ($currentDebtItems[$debtKey] ?? null) : null,
-            );
+            $rows[] = $this->buildRow($name, $diff, $debtKey, $changedDebtItems, $currentDebtItems);
         }
 
         usort(
@@ -60,6 +43,42 @@ final readonly class UnifiedItemTableBuilder
         );
 
         return $rows;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function collectBaseChangedNames(QualityDiff $diff): array
+    {
+        return array_values(array_unique(array_merge(
+            array_keys($diff->coverage->changedItems ?? []),
+            array_keys($diff->complexity->changedItems ?? []),
+            array_keys($diff->types->changedItems ?? []),
+        )));
+    }
+
+    /**
+     * @param array<string, DebtItemDiff> $changedDebtItems
+     * @param array<string, int>          $currentDebtItems
+     */
+    private function buildRow(
+        string $name,
+        QualityDiff $diff,
+        ?string $debtKey,
+        array $changedDebtItems,
+        array $currentDebtItems,
+    ): UnifiedItemRow {
+        return new UnifiedItemRow(
+            name: $name,
+            coverageDiff: $diff->coverage->changedItems[$name] ?? null,
+            currentCoverage: $diff->coverage->current->items[$name] ?? null,
+            complexityDiff: $diff->complexity->changedItems[$name] ?? null,
+            currentComplexity: $diff->complexity->current->items[$name] ?? null,
+            typesDiff: $diff->types->changedItems[$name] ?? null,
+            currentTypes: $diff->types->current->items[$name] ?? null,
+            debtDiff: $debtKey !== null ? ($changedDebtItems[$debtKey] ?? null) : null,
+            currentDebt: $debtKey !== null ? ($currentDebtItems[$debtKey] ?? null) : null,
+        );
     }
 
     /**
@@ -122,20 +141,28 @@ final readonly class UnifiedItemTableBuilder
             return $rowName;
         }
 
+        $normalizedPath = $this->resolveSingleClassPath($rowName, $metadata, $pathToItemKeys);
+        if ($normalizedPath === null) {
+            return null;
+        }
+
+        return (isset($changedDebtItems[$normalizedPath]) || isset($currentDebtItems[$normalizedPath]))
+            ? $normalizedPath
+            : null;
+    }
+
+    /**
+     * @param array<string, list<string>> $pathToItemKeys
+     */
+    private function resolveSingleClassPath(string $rowName, SourceMetadata $metadata, array $pathToItemKeys): ?string
+    {
         $location = $metadata->itemLocations[$rowName] ?? null;
         if ($location === null) {
             return null;
         }
 
         $normalizedPath = PathHelper::normalizePath($location->path);
-        if (count($pathToItemKeys[$normalizedPath] ?? []) !== 1) {
-            return null;
-        }
 
-        if (isset($changedDebtItems[$normalizedPath]) || isset($currentDebtItems[$normalizedPath])) {
-            return $normalizedPath;
-        }
-
-        return null;
+        return count($pathToItemKeys[$normalizedPath] ?? []) === 1 ? $normalizedPath : null;
     }
 }

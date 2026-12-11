@@ -24,32 +24,33 @@ final readonly class ConsoleFormatter
         $hasPreviousSection = false;
 
         if ($diff->coverage !== null) {
+            $this->separateSection($hasPreviousSection, $output);
             $this->renderCoverage($diff->coverage, $output, $newFileCoverageThreshold);
-            $hasPreviousSection = true;
         }
 
         if ($diff->complexity !== null) {
-            if ($hasPreviousSection) {
-                $output->writeln('');
-            }
+            $this->separateSection($hasPreviousSection, $output);
             $this->renderComplexity($diff->complexity, $output);
-            $hasPreviousSection = true;
         }
 
         if ($diff->types !== null) {
-            if ($hasPreviousSection) {
-                $output->writeln('');
-            }
+            $this->separateSection($hasPreviousSection, $output);
             $this->renderTypes($diff->types, $output);
-            $hasPreviousSection = true;
         }
 
         if ($diff->debt !== null) {
-            if ($hasPreviousSection) {
-                $output->writeln('');
-            }
+            $this->separateSection($hasPreviousSection, $output);
             $this->renderDebt($diff->debt, $output);
         }
+    }
+
+    private function separateSection(bool &$hasPreviousSection, OutputInterface $output): void
+    {
+        if ($hasPreviousSection) {
+            $output->writeln('');
+        }
+
+        $hasPreviousSection = true;
     }
 
     private function renderCoverage(CoverageDiff $diff, OutputInterface $output, float $newFileCoverageThreshold = 0.0): void
@@ -440,17 +441,24 @@ final readonly class ConsoleFormatter
         );
 
         foreach ($sortedItems as $itemDiff) {
-            $direction = $itemDiff->delta === 0 ? 0 : ($itemDiff->delta > 0 ? -1 : 1);
-            $table->addRow([
-                $this->formatDebtChangeStatus($itemDiff, $direction),
-                $itemDiff->name,
-                $itemDiff->baseline !== null ? (string) $itemDiff->baseline : '0',
-                $itemDiff->current !== null ? (string) $itemDiff->current : '0',
-                $this->formatColoredIntDelta($itemDiff->delta, lowerIsBetter: true),
-            ]);
+            $table->addRow($this->buildDebtRow($itemDiff));
         }
 
         $table->render();
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function buildDebtRow(DebtItemDiff $itemDiff): array
+    {
+        return [
+            $this->formatDebtChangeStatus($itemDiff, 0 <=> $itemDiff->delta),
+            $itemDiff->name,
+            (string) ($itemDiff->baseline ?? 0),
+            (string) ($itemDiff->current ?? 0),
+            $this->formatColoredIntDelta($itemDiff->delta, lowerIsBetter: true),
+        ];
     }
 
     private function formatDebtChangeStatus(DebtItemDiff $itemDiff, int $direction): string
