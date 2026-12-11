@@ -15,6 +15,12 @@ use Throwable;
 
 final readonly class ProjectConfigLoader
 {
+    /** @var array<string, string> */
+    private const array BASELINE_CONFIG_KEYS = [
+        'phpstanBaseline' => 'phpstan',
+        'psalmBaseline' => 'psalm',
+    ];
+
     /** @var list<string> */
     private const array ALLOWED_TOP_LEVEL_KEYS = [
         '$schema',
@@ -22,6 +28,7 @@ final readonly class ProjectConfigLoader
         'cloverRoot',
         'source',
         'phpstanBaseline',
+        'psalmBaseline',
         'ref',
         'remote',
         'baseBranch',
@@ -83,7 +90,7 @@ final readonly class ProjectConfigLoader
             clover: $this->parseOptionalString($data, 'clover', $configPath),
             cloverRoot: $this->parseNullableAbsolutePath($data['cloverRoot'] ?? null, 'cloverRoot', $configPath),
             source: $this->parseSource($data['source'] ?? null, $configPath),
-            phpstanBaseline: $this->parseStringOrStringList($data, 'phpstanBaseline', $configPath),
+            baselines: $this->parseBaselines($data, $configPath),
             ref: $this->parseOptionalString($data, 'ref', $configPath),
             remote: $this->parseOptionalString($data, 'remote', $configPath),
             baseBranch: $this->parseOptionalString($data, 'baseBranch', $configPath),
@@ -198,6 +205,24 @@ final readonly class ProjectConfigLoader
         }
 
         return $this->parseNonEmptyStringList($value, 'source', $configPath);
+    }
+
+    /**
+     * @param array<mixed, mixed> $data
+     *
+     * @return array<string, list<string>>
+     */
+    private function parseBaselines(array $data, string $configPath): array
+    {
+        $baselines = [];
+        foreach (self::BASELINE_CONFIG_KEYS as $configKey => $toolSlug) {
+            $parsed = $this->parseStringOrStringList($data, $configKey, $configPath);
+            if ($parsed !== null) {
+                $baselines[$toolSlug] = $parsed;
+            }
+        }
+
+        return $baselines;
     }
 
     /**

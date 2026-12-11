@@ -14,14 +14,14 @@ final readonly class ProjectConfig
     public const string DEFAULT_FILENAME = 'quality-notes.json';
 
     /**
-     * @param ?list<string> $source
-     * @param ?list<string> $phpstanBaseline
+     * @param ?list<string>               $source
+     * @param array<string, list<string>> $baselines
      */
     public function __construct(
         public ?string $clover = null,
         public ?string $cloverRoot = null,
         public ?array $source = null,
-        public ?array $phpstanBaseline = null,
+        public array $baselines = [],
         public ?string $ref = null,
         public ?string $remote = null,
         public ?string $baseBranch = null,
@@ -56,38 +56,49 @@ final readonly class ProjectConfig
      */
     public function resolveSource(array $cliSource): array
     {
-        if ($cliSource !== []) {
-            return $cliSource;
-        }
-
-        if ($this->source === null) {
-            return [];
-        }
-
-        return array_map(
-            fn (string $entry): string => $this->resolveRelativeToBase($entry) ?? $entry,
-            $this->source,
-        );
+        return $this->resolvePathList($cliSource, $this->source);
     }
 
     /**
-     * @param list<string> $cliBaselines
+     * @param array<string, list<string>> $cliBaselinesByTool
+     *
+     * @return array<string, list<string>>
+     */
+    public function resolveBaselines(array $cliBaselinesByTool): array
+    {
+        $toolSlugs = array_values(array_unique([...array_keys($this->baselines), ...array_keys($cliBaselinesByTool)]));
+        sort($toolSlugs);
+
+        $resolved = [];
+        foreach ($toolSlugs as $toolSlug) {
+            $paths = $this->resolvePathList($cliBaselinesByTool[$toolSlug] ?? [], $this->baselines[$toolSlug] ?? null);
+            if ($paths !== []) {
+                $resolved[$toolSlug] = $paths;
+            }
+        }
+
+        return $resolved;
+    }
+
+    /**
+     * @param list<string>  $cliPaths
+     * @param ?list<string> $configuredPaths
      *
      * @return list<string>
      */
-    public function resolvePhpStanBaselines(array $cliBaselines): array
+    private function resolvePathList(array $cliPaths, ?array $configuredPaths): array
     {
-        if ($cliBaselines !== []) {
-            return $cliBaselines;
+        if ($cliPaths !== []) {
+            return $cliPaths;
         }
 
-        if ($this->phpstanBaseline === null) {
+        if ($configuredPaths === null) {
             return [];
         }
 
         return array_map(
             fn (string $entry): string => $this->resolveRelativeToBase($entry) ?? $entry,
-            $this->phpstanBaseline,
+            $configuredPaths,
         );
     }
 

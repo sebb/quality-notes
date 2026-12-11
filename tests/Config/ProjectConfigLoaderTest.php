@@ -223,8 +223,8 @@ final class ProjectConfigLoaderTest extends TestCase
         $config = (new ProjectConfigLoader())->load(workspaceRoot: $this->tempDir);
         $realBase = realpath($this->tempDir) ?: $this->tempDir;
 
-        self::assertSame([$realBase . '/phpstan-baseline.neon'], $config->resolvePhpStanBaselines([]));
-        self::assertSame(['custom.neon'], $config->resolvePhpStanBaselines(['custom.neon']));
+        self::assertSame(['phpstan' => [$realBase . '/phpstan-baseline.neon']], $config->resolveBaselines([]));
+        self::assertSame(['phpstan' => ['custom.neon']], $config->resolveBaselines(['phpstan' => ['custom.neon']]));
 
         $gates = $config->resolveGates(null, null, null, null, null, null, null, null);
         self::assertSame(10, $gates->maxDebt);
@@ -232,10 +232,27 @@ final class ProjectConfigLoaderTest extends TestCase
 
         file_put_contents($this->tempDir . '/' . ProjectConfig::DEFAULT_FILENAME, json_encode([
             'phpstanBaseline' => ['a.neon', 'sub/b.neon'],
+            'psalmBaseline' => 'psalm-baseline.xml',
         ], JSON_THROW_ON_ERROR));
 
         $listConfig = (new ProjectConfigLoader())->load(workspaceRoot: $this->tempDir);
-        self::assertSame([$realBase . '/a.neon', $realBase . '/sub/b.neon'], $listConfig->resolvePhpStanBaselines([]));
+        self::assertSame([
+            'phpstan' => [$realBase . '/a.neon', $realBase . '/sub/b.neon'],
+            'psalm' => [$realBase . '/psalm-baseline.xml'],
+        ], $listConfig->resolveBaselines([]));
+        self::assertSame([
+            'phpstan' => [$realBase . '/a.neon', $realBase . '/sub/b.neon'],
+            'psalm' => ['override-psalm.xml'],
+        ], $listConfig->resolveBaselines(['psalm' => ['override-psalm.xml']]));
+
+        file_put_contents($this->tempDir . '/' . ProjectConfig::DEFAULT_FILENAME, json_encode([
+            'psalmBaseline' => ['psalm-a.xml', 'sub/psalm-b.xml'],
+        ], JSON_THROW_ON_ERROR));
+
+        $psalmListConfig = (new ProjectConfigLoader())->load(workspaceRoot: $this->tempDir);
+        self::assertSame([
+            'psalm' => [$realBase . '/psalm-a.xml', $realBase . '/sub/psalm-b.xml'],
+        ], $psalmListConfig->resolveBaselines([]));
     }
 
     public function testThrowsForUnknownTopLevelKey(): void
@@ -296,6 +313,9 @@ final class ProjectConfigLoaderTest extends TestCase
         yield 'empty phpstanBaseline string' => ['{"phpstanBaseline": ""}', 'must be a non-empty string or a non-empty array of strings'];
         yield 'empty phpstanBaseline array' => ['{"phpstanBaseline": []}', 'must be a non-empty string or a non-empty array of strings'];
         yield 'empty phpstanBaseline entry' => ['{"phpstanBaseline": [""]}', 'must contain only non-empty strings'];
+        yield 'empty psalmBaseline string' => ['{"psalmBaseline": ""}', 'must be a non-empty string or a non-empty array of strings'];
+        yield 'empty psalmBaseline array' => ['{"psalmBaseline": []}', 'must be a non-empty string or a non-empty array of strings'];
+        yield 'empty psalmBaseline entry' => ['{"psalmBaseline": [""]}', 'must contain only non-empty strings'];
         yield 'negative maxDebt' => ['{"gates": {"maxDebt": -1}}', 'must be a non-negative integer'];
         yield 'negative maxDebtIncrease' => ['{"gates": {"maxDebtIncrease": -1}}', 'must be a non-negative integer'];
         yield 'float cognitive complexity' => ['{"gates": {"maxCognitiveComplexity": 15.5}}', 'must be a non-negative integer'];

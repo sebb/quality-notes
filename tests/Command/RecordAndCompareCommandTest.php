@@ -1257,4 +1257,74 @@ PHP);
         ]));
         self::assertStringContainsString('Skipping --max-debt-increase because no comparable baseline debt note was found.', $compareTester->getDisplay());
     }
+
+    public function testRecordAndComparePsalmBaselineAndMultiToolMerging(): void
+    {
+        mkdir($this->git->repoDir . '/src', 0777, true);
+        file_put_contents($this->git->repoDir . '/src/Alpha.php', "<?php\nfinal class Alpha {}\n");
+        $psalmBaseline = $this->git->repoDir . '/psalm-baseline.xml';
+        $psalmExtra = $this->git->repoDir . '/psalm-extra.xml';
+        $phpstanBaseline = $this->git->repoDir . '/phpstan-baseline.neon';
+
+        file_put_contents($psalmBaseline, "<files><file src=\"src/Alpha.php\"><MixedAssignment><code>\$a</code><code>\$b</code></MixedAssignment></file></files>\n");
+        file_put_contents($psalmExtra, "<files><file src=\"src/Alpha.php\"><UnusedVariable occurrences=\"1\"/></file></files>\n");
+        file_put_contents($phpstanBaseline, "parameters:\n    ignoreErrors:\n        - { message: '#a#', count: 4, path: src/Alpha.php }\n");
+
+        $this->git->runGit(['add', '.']);
+        $this->git->runGit(['commit', '-m', 'Initial commit']);
+
+        $storage = TestContainerFactory::createStorage($this->git->repoDir);
+        $recordTester = TestContainerFactory::createCommandTester('record', $storage);
+        $compareTester = TestContainerFactory::createCommandTester('compare', $storage);
+
+        // Missing Psalm baseline fails fast
+        self::assertSame(Command::FAILURE, $recordTester->execute([
+            '--psalm-baseline' => [$this->git->repoDir . '/missing-psalm.xml'],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+        ]));
+        self::assertStringContainsString('does not exist or is not readable', $recordTester->getDisplay());
+
+        // Separate record runs on the same commit merge phpstan + psalm
+        self::assertSame(Command::SUCCESS, $recordTester->execute([
+            '--phpstan-baseline' => [$phpstanBaseline],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+        ]));
+        self::assertSame(Command::SUCCESS, $recordTester->execute([
+            '--psalm-baseline' => [$psalmBaseline],
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+        ]));
+
+        $mainNote = $storage->readNote('HEAD');
+        self::assertNotNull($mainNote?->debt);
+        self::assertSame(6, $mainNote->debt->total);
+        self::assertSame(['phpstan', 'psalm'], array_keys($mainNote->debt->tools));
+
+        $this->git->runGit(['checkout', '-b', 'feat/psalm-debt']);
+        file_put_contents($psalmBaseline, "<files><file src=\"src/Alpha.php\"><MixedAssignment><code>\$a</code><code>\$b</code><code>\$c</code></MixedAssignment></file></files>\n");
+
+        // Repeatable --psalm-baseline + --phpstan-baseline in one compare call
+        self::assertSame(Command::SUCCESS, $compareTester->execute([
+            '--phpstan-baseline' => [$phpstanBaseline],
+            '--psalm-baseline' => [$psalmBaseline, $psalmExtra],
+            '--base' => 'main',
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+            '--format' => 'markdown',
+            '--max-debt' => '8',
+            '--max-debt-increase' => '2',
+        ]));
+        self::assertStringContainsString('| 🧱 Baseline Debt | 6 | 8 (phpstan: 4, psalm: 4) | 🔴 **+2** |', $compareTester->getDisplay());
+
+        self::assertSame(Command::FAILURE, $compareTester->execute([
+            '--psalm-baseline' => [$psalmBaseline, $psalmExtra],
+            '--base' => 'main',
+            '--workspace' => $this->git->repoDir,
+            '--no-fetch' => true,
+            '--max-debt-increase' => '1',
+        ]));
+        self::assertStringContainsString('Baseline debt increased by 2', $compareTester->getDisplay());
+    }
 }

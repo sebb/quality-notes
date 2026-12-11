@@ -9,6 +9,7 @@ use InvalidArgumentException;
 use Nette\Neon\Exception as NeonException;
 use Nette\Neon\Neon;
 use Sebb\QualityNotes\Support\PathHelper;
+use Sebb\QualityNotes\Support\TextHelper;
 
 final readonly class PhpStanBaselineParser implements BaselineParserInterface
 {
@@ -23,7 +24,7 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
     {
         $activeStack = [];
         $loaded = [];
-        $workspaceRoots = $this->resolveWorkspaceRoots($workspaceRoot);
+        $workspaceRoots = PathHelper::resolveWorkspaceRoots($workspaceRoot);
 
         return $this->parseFileRecursive($filePath, $workspaceRoots, $activeStack, $loaded);
     }
@@ -54,10 +55,6 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
         array &$activeStack,
         array &$loaded,
     ): ToolDebtSummary {
-        if (!is_file($filePath) || !is_readable($filePath)) {
-            throw new InvalidArgumentException(sprintf('PHPStan baseline file "%s" does not exist or is not readable.', $filePath));
-        }
-
         $canonicalPath = realpath($filePath) ?: $filePath;
         if (isset($activeStack[$canonicalPath])) {
             throw new InvalidArgumentException(sprintf('Circular include detected in PHPStan baseline "%s".', $filePath));
@@ -67,14 +64,14 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
             return new ToolDebtSummary(total: 0, items: []);
         }
 
+        $content = is_file($filePath) ? @file_get_contents($filePath) : false;
+        if ($content === false) {
+            throw new InvalidArgumentException(sprintf('PHPStan baseline file "%s" does not exist or is not readable.', $filePath));
+        }
+
         $activeStack[$canonicalPath] = true;
 
         try {
-            $content = file_get_contents($filePath);
-            if ($content === false) {
-                throw new InvalidArgumentException(sprintf('Failed to read PHPStan baseline file "%s".', $filePath));
-            }
-
             $decoded = $this->decodeNeon($content, $filePath);
             $loaded[$canonicalPath] = true;
             if ($decoded === null) {
@@ -126,9 +123,7 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
      */
     private function decodeNeon(string $content, string $sourceLabel): ?array
     {
-        if (str_starts_with($content, "\xEF\xBB\xBF")) {
-            $content = substr($content, 3);
-        }
+        $content = TextHelper::stripUtf8Bom($content);
 
         try {
             $decoded = Neon::decode($content);
@@ -434,25 +429,6 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
         return $this->normalizeRelativePath($normalized);
     }
 
-    /**
-     * @return list<string>
-     */
-    private function resolveWorkspaceRoots(?string $workspaceRoot): array
-    {
-        if ($workspaceRoot === null || trim($workspaceRoot) === '') {
-            return [];
-        }
-
-        $normalized = rtrim(PathHelper::normalizePath($workspaceRoot), '/');
-        $real = realpath($workspaceRoot);
-        $normalizedReal = $real !== false ? rtrim(PathHelper::normalizePath($real), '/') : null;
-
-        return array_values(array_unique(array_filter(
-            [$normalized, $normalizedReal],
-            static fn (?string $root): bool => $root !== null && $root !== '',
-        )));
-    }
-
     private function resolveDirectory(string $filePath): string
     {
         return dirname(str_replace('\\', '/', $filePath));
@@ -469,11 +445,6 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
 
     private function normalizeRelativePath(string $path): string
     {
-        $normalized = PathHelper::normalizePath($path);
-        while (str_starts_with($normalized, './')) {
-            $normalized = substr($normalized, 2);
-        }
-
-        return $normalized;
+        return PathHelper::normalizePath($path);
     }
 }

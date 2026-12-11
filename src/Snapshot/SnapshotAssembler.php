@@ -7,8 +7,7 @@ namespace Sebb\QualityNotes\Snapshot;
 use InvalidArgumentException;
 use Sebb\QualityNotes\Analysis\SourceAnalyzer;
 use Sebb\QualityNotes\Coverage\CloverParser;
-use Sebb\QualityNotes\Debt\DebtSummary;
-use Sebb\QualityNotes\Debt\PhpStanBaselineParser;
+use Sebb\QualityNotes\Debt\BaselineDebtCollector;
 use Sebb\QualityNotes\Support\PathHelper;
 
 final readonly class SnapshotAssembler
@@ -16,26 +15,26 @@ final readonly class SnapshotAssembler
     public function __construct(
         private CloverParser $parser,
         private SourceAnalyzer $sourceAnalyzer,
-        private PhpStanBaselineParser $phpStanBaselineParser,
+        private BaselineDebtCollector $baselineDebtCollector,
     ) {
     }
 
     /**
-     * @param list<string> $source
-     * @param list<string> $phpStanBaselines
+     * @param list<string>                $source
+     * @param array<string, list<string>> $baselinesByTool
      */
     public function collect(
         ?string $clover,
         array $source,
         ?string $workspace = null,
         ?string $cloverRoot = null,
-        array $phpStanBaselines = [],
+        array $baselinesByTool = [],
     ): QualitySnapshot {
-        $this->assertValidInputs($clover, $source, $phpStanBaselines, $cloverRoot);
+        $this->assertValidInputs($clover, $source, $baselinesByTool, $cloverRoot);
 
         $coverage = $clover !== null ? $this->parser->parseFile($clover, $cloverRoot ?? $workspace) : null;
         $analysis = $source !== [] ? $this->sourceAnalyzer->analyze($source, $workspace) : null;
-        $debt = $this->collectDebt($phpStanBaselines, $workspace);
+        $debt = $this->baselineDebtCollector->collectFromFiles($baselinesByTool, $workspace);
         $metadata = ($analysis->metadata ?? new SourceMetadata())
             ->merge($coverage->metadata ?? new SourceMetadata());
 
@@ -49,13 +48,17 @@ final readonly class SnapshotAssembler
     }
 
     /**
-     * @param list<string> $source
-     * @param list<string> $phpStanBaselines
+     * @param list<string>                $source
+     * @param array<string, list<string>> $baselinesByTool
      */
-    private function assertValidInputs(?string $clover, array $source, array $phpStanBaselines, ?string $cloverRoot): void
-    {
-        if ($clover === null && $source === [] && $phpStanBaselines === []) {
-            throw new InvalidArgumentException('No metric inputs provided. Specify at least one collector option (e.g. --clover=coverage.xml, --source=src, or --phpstan-baseline=phpstan-baseline.neon).');
+    private function assertValidInputs(
+        ?string $clover,
+        array $source,
+        array $baselinesByTool,
+        ?string $cloverRoot,
+    ): void {
+        if ($clover === null && $source === [] && !$this->hasBaselines($baselinesByTool)) {
+            throw new InvalidArgumentException('No metric inputs provided. Specify at least one collector option (e.g. --clover=coverage.xml, --source=src, --phpstan-baseline=phpstan-baseline.neon, or --psalm-baseline=psalm-baseline.xml).');
         }
 
         if ($cloverRoot !== null && !PathHelper::isAbsolute($cloverRoot)) {
@@ -64,22 +67,10 @@ final readonly class SnapshotAssembler
     }
 
     /**
-     * @param list<string> $phpStanBaselines
+     * @param array<string, list<string>> $baselinesByTool
      */
-    private function collectDebt(array $phpStanBaselines, ?string $workspace): ?DebtSummary
+    private function hasBaselines(array $baselinesByTool): bool
     {
-        if ($phpStanBaselines === []) {
-            return null;
-        }
-
-        $phpStanSummary = null;
-        foreach ($phpStanBaselines as $baselinePath) {
-            $parsed = $this->phpStanBaselineParser->parseFile($baselinePath, $workspace);
-            $phpStanSummary = $phpStanSummary === null ? $parsed : $phpStanSummary->add($parsed);
-        }
-
-        return new DebtSummary(tools: [
-            $this->phpStanBaselineParser->toolSlug() => $phpStanSummary,
-        ]);
+        return array_any($baselinesByTool, static fn (array $paths): bool => $paths !== []);
     }
 }
