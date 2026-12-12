@@ -6,7 +6,11 @@ declare(strict_types=1);
 use Composer\InstalledVersions;
 use Sebb\QualityNotes\ApplicationFactory;
 
-require_once __DIR__ . '/bootstrap.php';
+if (Phar::running() === '' || is_file(__DIR__ . '/bootstrap.php')) {
+    require_once __DIR__ . '/bootstrap.php';
+} else {
+    require_once __DIR__ . '/../vendor/autoload.php';
+}
 
 $version = '@git_version@';
 if (str_starts_with($version, '@')) {
