@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Sebb\QualityNotes\Diff;
 
+use Closure;
 use Sebb\QualityNotes\Complexity\ComplexitySummary;
 use Sebb\QualityNotes\Coverage\CoverageSummary;
 use Sebb\QualityNotes\Debt\DebtSummary;
 use Sebb\QualityNotes\Git\BaselineResolutionStrategy;
 use Sebb\QualityNotes\Git\GitNotesStorage;
+use Sebb\QualityNotes\Git\ResolvedBaseline;
 use Sebb\QualityNotes\Snapshot\MetricSection;
 use Sebb\QualityNotes\Snapshot\QualitySnapshot;
 use Sebb\QualityNotes\Types\TypeCoverageSummary;
@@ -16,7 +18,7 @@ use Sebb\QualityNotes\Types\TypeCoverageSummary;
 final readonly class QualityComparator
 {
     public function __construct(
-        private CoverageDiffer $differ,
+        private CoverageDiffer $coverageDiffer,
         private ComplexityDiffer $complexityDiffer,
         private TypeCoverageDiffer $typeCoverageDiffer,
         private DebtDiffer $debtDiffer,
@@ -30,96 +32,168 @@ final readonly class QualityComparator
         BaselineResolutionStrategy $strategy,
         string $ref,
     ): QualityDiff {
+        $sectionCount = count(array_filter([
+            $snapshot->coverage,
+            $snapshot->complexity,
+            $snapshot->types,
+            $snapshot->debt,
+        ], static fn (?object $section): bool => $section !== null));
+
+        if ($sectionCount <= 1) {
+            $resolveBaseline = static fn (MetricSection $section): ?ResolvedBaseline => $storage->resolveBaseline(
+                $base,
+                $strategy,
+                $ref,
+                requiredSection: $section,
+            );
+        } else {
+            /** @var list<ResolvedBaseline> $resolvedBaselines */
+            $resolvedBaselines = [];
+            $knownUpTo = 0;
+            $noBaselineFound = false;
+
+            $resolveBaseline = function (MetricSection $section) use (
+                $storage,
+                $base,
+                $strategy,
+                $ref,
+                &$resolvedBaselines,
+                &$knownUpTo,
+                &$noBaselineFound,
+            ): ?ResolvedBaseline {
+                return $this->resolveBaselineForSection(
+                    $section,
+                    $storage,
+                    $base,
+                    $strategy,
+                    $ref,
+                    $resolvedBaselines,
+                    $knownUpTo,
+                    $noBaselineFound,
+                );
+            };
+        }
+
         return new QualityDiff(
-            coverage: $this->compareCoverage($snapshot->coverage, $storage, $base, $strategy, $ref),
-            complexity: $this->compareComplexity($snapshot->complexity, $storage, $base, $strategy, $ref),
-            types: $this->compareTypes($snapshot->types, $storage, $base, $strategy, $ref),
-            debt: $this->compareDebt($snapshot->debt, $storage, $base, $strategy, $ref),
+            coverage: $this->compareSection(
+                $snapshot->coverage,
+                MetricSection::Coverage,
+                $resolveBaseline,
+                fn (CoverageSummary $current, ?QualitySnapshot $baseline, ?string $commitSha, int $behind): CoverageDiff => $this->coverageDiffer->diff(
+                    current: $current,
+                    baseline: $baseline?->coverage,
+                    baselineCommit: $commitSha,
+                    commitsBehindTarget: $behind,
+                ),
+            ),
+            complexity: $this->compareSection(
+                $snapshot->complexity,
+                MetricSection::Complexity,
+                $resolveBaseline,
+                fn (ComplexitySummary $current, ?QualitySnapshot $baseline, ?string $commitSha, int $behind): ComplexityDiff => $this->complexityDiffer->diff(
+                    current: $current,
+                    baseline: $baseline?->complexity,
+                    baselineCommit: $commitSha,
+                    commitsBehindTarget: $behind,
+                ),
+            ),
+            types: $this->compareSection(
+                $snapshot->types,
+                MetricSection::Types,
+                $resolveBaseline,
+                fn (TypeCoverageSummary $current, ?QualitySnapshot $baseline, ?string $commitSha, int $behind): TypeCoverageDiff => $this->typeCoverageDiffer->diff(
+                    current: $current,
+                    baseline: $baseline?->types,
+                    baselineCommit: $commitSha,
+                    commitsBehindTarget: $behind,
+                ),
+            ),
+            debt: $this->compareSection(
+                $snapshot->debt,
+                MetricSection::Debt,
+                $resolveBaseline,
+                fn (DebtSummary $current, ?QualitySnapshot $baseline, ?string $commitSha, int $behind): DebtDiff => $this->debtDiffer->diff(
+                    current: $current,
+                    baseline: $baseline?->debt,
+                    baselineCommit: $commitSha,
+                    commitsBehindTarget: $behind,
+                ),
+            ),
             metadata: $snapshot->metadata,
         );
     }
 
-    private function compareCoverage(
-        ?CoverageSummary $current,
-        GitNotesStorage $storage,
-        string $base,
-        BaselineResolutionStrategy $strategy,
-        string $ref,
-    ): ?CoverageDiff {
+    /**
+     * @template TSummary of object
+     * @template TDiff of object
+     *
+     * @param ?TSummary                                                $current
+     * @param Closure(MetricSection): ?ResolvedBaseline                $resolveBaseline
+     * @param Closure(TSummary, ?QualitySnapshot, ?string, int): TDiff $buildDiff
+     *
+     * @return ?TDiff
+     */
+    private function compareSection(
+        ?object $current,
+        MetricSection $section,
+        Closure $resolveBaseline,
+        Closure $buildDiff,
+    ): ?object {
         if ($current === null) {
             return null;
         }
 
-        $baseline = $storage->resolveBaseline($base, $strategy, $ref, requiredSection: MetricSection::Coverage);
+        $baseline = $resolveBaseline($section);
 
-        return $this->differ->diff(
-            current: $current,
-            baseline: $baseline?->snapshot->coverage,
-            baselineCommit: $baseline?->commitSha,
-            commitsBehindTarget: $baseline->commitsBehindTarget ?? 0,
+        return $buildDiff(
+            $current,
+            $baseline?->snapshot,
+            $baseline?->commitSha,
+            $baseline->commitsBehindTarget ?? 0,
         );
     }
 
-    private function compareComplexity(
-        ?ComplexitySummary $current,
+    /**
+     * @param list<ResolvedBaseline> $resolvedBaselines
+     */
+    private function resolveBaselineForSection(
+        MetricSection $section,
         GitNotesStorage $storage,
         string $base,
         BaselineResolutionStrategy $strategy,
         string $ref,
-    ): ?ComplexityDiff {
-        if ($current === null) {
+        array &$resolvedBaselines,
+        int &$knownUpTo,
+        bool &$noBaselineFound,
+    ): ?ResolvedBaseline {
+        if ($noBaselineFound) {
             return null;
         }
 
-        $baseline = $storage->resolveBaseline($base, $strategy, $ref, requiredSection: MetricSection::Complexity);
+        if ($resolvedBaselines === []) {
+            $first = $storage->resolveBaseline($base, $strategy, $ref);
+            if ($first === null) {
+                $noBaselineFound = true;
 
-        return $this->complexityDiffer->diff(
-            current: $current,
-            baseline: $baseline?->snapshot->complexity,
-            baselineCommit: $baseline?->commitSha,
-            commitsBehindTarget: $baseline->commitsBehindTarget ?? 0,
-        );
-    }
+                return null;
+            }
 
-    private function compareTypes(
-        ?TypeCoverageSummary $current,
-        GitNotesStorage $storage,
-        string $base,
-        BaselineResolutionStrategy $strategy,
-        string $ref,
-    ): ?TypeCoverageDiff {
-        if ($current === null) {
-            return null;
+            $resolvedBaselines[] = $first;
+            $knownUpTo = $first->commitsBehindTarget;
         }
 
-        $baseline = $storage->resolveBaseline($base, $strategy, $ref, requiredSection: MetricSection::Types);
-
-        return $this->typeCoverageDiffer->diff(
-            current: $current,
-            baseline: $baseline?->snapshot->types,
-            baselineCommit: $baseline?->commitSha,
-            commitsBehindTarget: $baseline->commitsBehindTarget ?? 0,
-        );
-    }
-
-    private function compareDebt(
-        ?DebtSummary $current,
-        GitNotesStorage $storage,
-        string $base,
-        BaselineResolutionStrategy $strategy,
-        string $ref,
-    ): ?DebtDiff {
-        if ($current === null) {
-            return null;
+        foreach ($resolvedBaselines as $candidate) {
+            if ($candidate->commitsBehindTarget <= $knownUpTo && $candidate->snapshot->hasSection($section)) {
+                return $candidate;
+            }
         }
 
-        $baseline = $storage->resolveBaseline($base, $strategy, $ref, requiredSection: MetricSection::Debt);
+        $resolved = $storage->resolveBaseline($base, $strategy, $ref, requiredSection: $section);
+        if ($resolved !== null && $resolved->commitsBehindTarget === $knownUpTo + 1) {
+            $resolvedBaselines[] = $resolved;
+            $knownUpTo = $resolved->commitsBehindTarget;
+        }
 
-        return $this->debtDiffer->diff(
-            current: $current,
-            baseline: $baseline?->snapshot->debt,
-            baselineCommit: $baseline?->commitSha,
-            commitsBehindTarget: $baseline->commitsBehindTarget ?? 0,
-        );
+        return $resolved;
     }
 }

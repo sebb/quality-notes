@@ -4,10 +4,16 @@ declare(strict_types=1);
 
 namespace Sebb\QualityNotes\Diff;
 
+use Sebb\QualityNotes\Types\TypeBucket;
 use Sebb\QualityNotes\Types\TypeCoverageSummary;
 
 final readonly class TypeCoverageDiffer
 {
+    public function __construct(
+        private ItemMapDiffer $itemMapDiffer = new ItemMapDiffer(),
+    ) {
+    }
+
     public function diff(
         TypeCoverageSummary $current,
         ?TypeCoverageSummary $baseline = null,
@@ -15,56 +21,15 @@ final readonly class TypeCoverageDiffer
         int $commitsBehindTarget = 0,
     ): TypeCoverageDiff {
         if ($baseline === null) {
-            return new TypeCoverageDiff(
-                current: $current,
-                baseline: null,
-                baselineCommit: null,
-                changedItems: [],
-                commitsBehindTarget: 0,
-            );
+            return new TypeCoverageDiff(current: $current);
         }
 
-        $allKeys = array_unique(array_merge(
-            array_keys($baseline->items),
-            array_keys($current->items),
-        ));
-        sort($allKeys);
-
-        $changedItems = [];
-
-        foreach ($allKeys as $key) {
-            $baseItem = $baseline->items[$key] ?? null;
-            $currItem = $current->items[$key] ?? null;
-
-            if ($baseItem === null && $currItem !== null) {
-                $changedItems[$key] = new TypeCoverageItemDiff(
-                    name: $key,
-                    type: ItemChangeType::Added,
-                    baseline: null,
-                    current: $currItem,
-                );
-                continue;
-            }
-
-            if ($baseItem !== null && $currItem === null) {
-                $changedItems[$key] = new TypeCoverageItemDiff(
-                    name: $key,
-                    type: ItemChangeType::Removed,
-                    baseline: $baseItem,
-                    current: null,
-                );
-                continue;
-            }
-
-            if ($baseItem !== null && $currItem->hasComparableChangesFrom($baseItem)) {
-                $changedItems[$key] = new TypeCoverageItemDiff(
-                    name: $key,
-                    type: ItemChangeType::Modified,
-                    baseline: $baseItem,
-                    current: $currItem,
-                );
-            }
-        }
+        $changedItems = $this->itemMapDiffer->diff(
+            $baseline->items,
+            $current->items,
+            static fn (TypeBucket $base, TypeBucket $curr): bool => $curr->hasComparableChangesFrom($base),
+            static fn (string $key, ItemChangeType $type, ?TypeBucket $base, ?TypeBucket $curr): TypeCoverageItemDiff => new TypeCoverageItemDiff($key, $type, $base, $curr),
+        );
 
         return new TypeCoverageDiff(
             current: $current,

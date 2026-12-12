@@ -10,7 +10,7 @@ use Sebb\QualityNotes\Support\PathHelper;
 use Sebb\QualityNotes\Support\TextHelper;
 use SimpleXMLElement;
 
-final readonly class PsalmBaselineParser implements BaselineParserInterface
+final readonly class PsalmBaselineParser extends AbstractBaselineParser
 {
     public const string TOOL_SLUG = 'psalm';
 
@@ -21,10 +21,7 @@ final readonly class PsalmBaselineParser implements BaselineParserInterface
 
     public function parseFile(string $filePath, ?string $workspaceRoot = null): ToolDebtSummary
     {
-        $content = is_file($filePath) ? @file_get_contents($filePath) : false;
-        if ($content === false) {
-            throw new InvalidArgumentException(sprintf('Psalm baseline file "%s" does not exist or is not readable.', $filePath));
-        }
+        $content = $this->readBaselineFile($filePath, 'Psalm', $this->maxFileBytes);
 
         return $this->parseXmlContent($content, PathHelper::resolveWorkspaceRoots($workspaceRoot), $filePath);
     }
@@ -34,6 +31,8 @@ final readonly class PsalmBaselineParser implements BaselineParserInterface
      */
     public function parseContent(string $content, string $baselineRelativePath, ?Closure $includeLoader = null): ToolDebtSummary
     {
+        $this->assertContentWithinLimit($content, $baselineRelativePath, 'Psalm', $this->maxFileBytes);
+
         return $this->parseXmlContent($content, [], $baselineRelativePath);
     }
 
@@ -55,16 +54,10 @@ final readonly class PsalmBaselineParser implements BaselineParserInterface
 
             $normalizedPath = $this->resolveItemPath($rawSrc, $workspaceRoots);
             $fileCount = $this->countFileOccurrences($fileNode, $sourceLabel);
-            $total += $fileCount;
-
-            if ($fileCount > 0) {
-                $items[$normalizedPath] = ($items[$normalizedPath] ?? 0) + $fileCount;
-            }
+            $this->recordItemCount($total, $items, $normalizedPath, $fileCount);
         }
 
-        ksort($items);
-
-        return new ToolDebtSummary(total: $total, items: $items);
+        return $this->buildToolSummary($total, $items);
     }
 
     private function loadXml(string $content, string $sourceLabel): SimpleXMLElement
@@ -122,15 +115,6 @@ final readonly class PsalmBaselineParser implements BaselineParserInterface
      */
     private function resolveItemPath(string $rawSrc, array $workspaceRoots): string
     {
-        $normalized = PathHelper::normalizePath($rawSrc);
-
-        foreach ($workspaceRoots as $root) {
-            $prefix = $root . '/';
-            if (str_starts_with($normalized, $prefix)) {
-                return substr($normalized, strlen($prefix));
-            }
-        }
-
-        return $normalized;
+        return PathHelper::stripWorkspaceRoot($rawSrc, $workspaceRoots);
     }
 }

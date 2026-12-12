@@ -28,10 +28,6 @@ final readonly class QualityGates
     {
         $this->validateOptionRanges();
 
-        if (!$hasClover && !$hasSource && !$hasDebt) {
-            return;
-        }
-
         if (!$hasClover && $this->hasCoverageGate()) {
             throw new InvalidArgumentException('Coverage options (--fail-under, --max-drop, --max-crap, --new-file-coverage-threshold) require --clover.');
         }
@@ -47,24 +43,32 @@ final readonly class QualityGates
 
     private function validateOptionRanges(): void
     {
-        if ($this->newFileCoverageThreshold !== null && ($this->newFileCoverageThreshold < 0.0 || $this->newFileCoverageThreshold > 100.0)) {
-            throw new InvalidArgumentException('The --new-file-coverage-threshold option must be between 0 and 100.');
-        }
+        $this->assertPercentageRange($this->failUnder, '--fail-under');
+        $this->assertPercentageRange($this->maxDrop, '--max-drop');
+        $this->assertPercentageRange($this->minTypeCoverage, '--min-type-coverage');
+        $this->assertPercentageRange($this->maxTypeCoverageDrop, '--max-type-coverage-drop');
+        $this->assertPercentageRange($this->newFileCoverageThreshold, '--new-file-coverage-threshold');
 
-        if ($this->maxMixedTypes !== null && $this->maxMixedTypes < 0) {
-            throw new InvalidArgumentException('The --max-mixed-types option must be greater than or equal to 0.');
-        }
+        $this->assertNonNegative($this->maxCrap, '--max-crap');
+        $this->assertNonNegative($this->maxCognitiveComplexity, '--max-cognitive-complexity');
+        $this->assertNonNegative($this->maxComplexityIncrease, '--max-complexity-increase');
+        $this->assertNonNegative($this->maxMixedTypes, '--max-mixed-types');
+        $this->assertNonNegative($this->maxMixedTypesIncrease, '--max-mixed-types-increase');
+        $this->assertNonNegative($this->maxDebt, '--max-debt');
+        $this->assertNonNegative($this->maxDebtIncrease, '--max-debt-increase');
+    }
 
-        if ($this->maxMixedTypesIncrease !== null && $this->maxMixedTypesIncrease < 0) {
-            throw new InvalidArgumentException('The --max-mixed-types-increase option must be greater than or equal to 0.');
+    private function assertPercentageRange(?float $value, string $option): void
+    {
+        if ($value !== null && (!is_finite($value) || $value < 0.0 || $value > 100.0)) {
+            throw new InvalidArgumentException(sprintf('The %s option must be between 0 and 100.', $option));
         }
+    }
 
-        if ($this->maxDebt !== null && $this->maxDebt < 0) {
-            throw new InvalidArgumentException('The --max-debt option must be greater than or equal to 0.');
-        }
-
-        if ($this->maxDebtIncrease !== null && $this->maxDebtIncrease < 0) {
-            throw new InvalidArgumentException('The --max-debt-increase option must be greater than or equal to 0.');
+    private function assertNonNegative(int|float|null $value, string $option): void
+    {
+        if ($value !== null && (!is_finite((float) $value) || $value < 0)) {
+            throw new InvalidArgumentException(sprintf('The %s option must be greater than or equal to 0.', $option));
         }
     }
 
@@ -93,32 +97,33 @@ final readonly class QualityGates
 
     public function evaluate(QualityDiff $diff): ?string
     {
+        return $this->evaluateAll($diff)[0] ?? null;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function evaluateAll(QualityDiff $diff): array
+    {
+        $failures = [];
+
         if ($diff->coverage !== null) {
-            $failure = $this->evaluateCoverageGates($diff->coverage);
-            if ($failure !== null) {
-                return $failure;
-            }
+            array_push($failures, ...$this->evaluateCoverageGates($diff->coverage));
         }
 
         if ($diff->complexity !== null) {
-            $failure = $this->evaluateComplexityGates($diff->complexity);
-            if ($failure !== null) {
-                return $failure;
-            }
+            array_push($failures, ...$this->evaluateComplexityGates($diff->complexity));
         }
 
         if ($diff->types !== null) {
-            $failure = $this->evaluateTypeCoverageGates($diff->types);
-            if ($failure !== null) {
-                return $failure;
-            }
+            array_push($failures, ...$this->evaluateTypeCoverageGates($diff->types));
         }
 
         if ($diff->debt !== null) {
-            return $this->evaluateDebtGates($diff->debt);
+            array_push($failures, ...$this->evaluateDebtGates($diff->debt));
         }
 
-        return null;
+        return $failures;
     }
 
     public function effectiveNewFileCoverageThreshold(): float
@@ -158,85 +163,74 @@ final readonly class QualityGates
             && $diff->debt->projectDelta === null;
     }
 
-    private function evaluateCoverageGates(CoverageDiff $diff): ?string
+    /**
+     * @return list<string>
+     */
+    private function evaluateCoverageGates(CoverageDiff $diff): array
     {
         $project = $diff->current->project;
-
-        if ($this->failUnder !== null && $project->percentage < $this->failUnder) {
-            return sprintf('Coverage (%.2f%%) is below the required minimum threshold of %.2f%%.', $project->percentage, $this->failUnder);
-        }
-
-        if ($this->maxDrop !== null && $diff->projectPercentageDelta !== null) {
-            $allowedDrop = abs($this->maxDrop);
-            if ($diff->projectPercentageDelta < -$allowedDrop) {
-                return sprintf(
-                    'Coverage dropped by %.2f%% (from %.2f%% to %.2f%%), which exceeds the maximum allowed drop of %.2f%%.',
-                    abs($diff->projectPercentageDelta),
-                    $diff->baseline?->project->percentage ?? 0.0,
-                    $project->percentage,
-                    $allowedDrop,
-                );
-            }
-        }
+        $failures = $this->evaluatePercentageGates(
+            'Coverage',
+            $project->percentage,
+            $diff->baseline?->project->percentage,
+            $diff->projectPercentageDelta,
+            $this->failUnder,
+            $this->maxDrop,
+        );
 
         if ($this->maxCrap !== null && $project->maxCrap !== null && $project->maxCrap > $this->maxCrap) {
-            return sprintf('Max CRAP index (%.2f) exceeds the maximum allowed threshold of %.2f.', $project->maxCrap, $this->maxCrap);
+            $failures[] = sprintf('Max CRAP index (%.2f) exceeds the maximum allowed threshold of %.2f.', $project->maxCrap, $this->maxCrap);
         }
 
-        return null;
+        return $failures;
     }
 
-    private function evaluateComplexityGates(ComplexityDiff $diff): ?string
+    /**
+     * @return list<string>
+     */
+    private function evaluateComplexityGates(ComplexityDiff $diff): array
     {
         $currentMax = $diff->current->project->cognitive->max;
+        $failures = [];
 
         if ($this->maxCognitiveComplexity !== null && $currentMax > $this->maxCognitiveComplexity) {
-            return sprintf('Max cognitive complexity (%d) exceeds the maximum allowed threshold of %d.', $currentMax, $this->maxCognitiveComplexity);
+            $failures[] = sprintf('Max cognitive complexity (%d) exceeds the maximum allowed threshold of %d.', $currentMax, $this->maxCognitiveComplexity);
         }
 
-        if ($this->maxComplexityIncrease !== null && $diff->cognitiveMaxDelta !== null) {
-            $allowedIncrease = abs($this->maxComplexityIncrease);
-            if ($diff->cognitiveMaxDelta > $allowedIncrease) {
-                return sprintf(
-                    'Max cognitive complexity increased by %d (from %d to %d), which exceeds the maximum allowed increase of %d.',
-                    $diff->cognitiveMaxDelta,
-                    $diff->baseline?->project->cognitive->max ?? 0,
-                    $currentMax,
-                    $allowedIncrease,
-                );
-            }
+        if ($this->maxComplexityIncrease !== null && $diff->cognitiveMaxDelta !== null && $diff->cognitiveMaxDelta > $this->maxComplexityIncrease) {
+            $failures[] = sprintf(
+                'Max cognitive complexity increased by %d (from %d to %d), which exceeds the maximum allowed increase of %d.',
+                $diff->cognitiveMaxDelta,
+                $diff->baseline?->project->cognitive->max ?? 0,
+                $currentMax,
+                $this->maxComplexityIncrease,
+            );
         }
 
-        return null;
+        return $failures;
     }
 
-    private function evaluateTypeCoverageGates(TypeCoverageDiff $diff): ?string
+    /**
+     * @return list<string>
+     */
+    private function evaluateTypeCoverageGates(TypeCoverageDiff $diff): array
     {
         $project = $diff->current->project;
-
-        if ($this->minTypeCoverage !== null && $project->percentage < $this->minTypeCoverage) {
-            return sprintf('Type coverage (%.2f%%) is below the required minimum threshold of %.2f%%.', $project->percentage, $this->minTypeCoverage);
-        }
-
-        if ($this->maxTypeCoverageDrop !== null && $diff->projectPercentageDelta !== null) {
-            $allowedTypeDrop = abs($this->maxTypeCoverageDrop);
-            if ($diff->projectPercentageDelta < -$allowedTypeDrop) {
-                return sprintf(
-                    'Type coverage dropped by %.2f%% (from %.2f%% to %.2f%%), which exceeds the maximum allowed drop of %.2f%%.',
-                    abs($diff->projectPercentageDelta),
-                    $diff->baseline?->project->percentage ?? 0.0,
-                    $project->percentage,
-                    $allowedTypeDrop,
-                );
-            }
-        }
+        $failures = $this->evaluatePercentageGates(
+            'Type coverage',
+            $project->percentage,
+            $diff->baseline?->project->percentage,
+            $diff->projectPercentageDelta,
+            $this->minTypeCoverage,
+            $this->maxTypeCoverageDrop,
+        );
 
         if ($this->maxMixedTypes !== null && $project->mixed !== null && $project->mixed > $this->maxMixedTypes) {
-            return sprintf('Mixed type declarations (%d) exceed the maximum allowed threshold of %d.', $project->mixed, $this->maxMixedTypes);
+            $failures[] = sprintf('Mixed type declarations (%d) exceed the maximum allowed threshold of %d.', $project->mixed, $this->maxMixedTypes);
         }
 
         if ($this->maxMixedTypesIncrease !== null && $diff->projectMixedDelta !== null && $diff->projectMixedDelta > $this->maxMixedTypesIncrease) {
-            return sprintf(
+            $failures[] = sprintf(
                 'Mixed type declarations increased by %d (from %d to %d), which exceeds the maximum allowed increase of %d.',
                 $diff->projectMixedDelta,
                 $diff->baseline?->project->mixed ?? 0,
@@ -245,19 +239,23 @@ final readonly class QualityGates
             );
         }
 
-        return null;
+        return $failures;
     }
 
-    private function evaluateDebtGates(DebtDiff $diff): ?string
+    /**
+     * @return list<string>
+     */
+    private function evaluateDebtGates(DebtDiff $diff): array
     {
         $currentTotal = $diff->current->total;
+        $failures = [];
 
         if ($this->maxDebt !== null && $currentTotal > $this->maxDebt) {
-            return sprintf('Baseline debt (%d) exceeds the maximum allowed threshold of %d.', $currentTotal, $this->maxDebt);
+            $failures[] = sprintf('Baseline debt (%d) exceeds the maximum allowed threshold of %d.', $currentTotal, $this->maxDebt);
         }
 
         if ($this->maxDebtIncrease !== null && $diff->projectDelta !== null && $diff->projectDelta > $this->maxDebtIncrease) {
-            return sprintf(
+            $failures[] = sprintf(
                 'Baseline debt increased by %d (from %d to %d), which exceeds the maximum allowed increase of %d.',
                 $diff->projectDelta,
                 $diff->baseline->total ?? 0,
@@ -266,6 +264,37 @@ final readonly class QualityGates
             );
         }
 
-        return null;
+        return $failures;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function evaluatePercentageGates(
+        string $metricLabel,
+        float $currentPercentage,
+        ?float $baselinePercentage,
+        ?float $percentageDelta,
+        ?float $minThreshold,
+        ?float $maxDrop,
+    ): array {
+        $failures = [];
+
+        if ($minThreshold !== null && $currentPercentage < $minThreshold) {
+            $failures[] = sprintf('%s (%.2f%%) is below the required minimum threshold of %.2f%%.', $metricLabel, $currentPercentage, $minThreshold);
+        }
+
+        if ($maxDrop !== null && $percentageDelta !== null && $percentageDelta < -$maxDrop) {
+            $failures[] = sprintf(
+                '%s dropped by %.2f%% (from %.2f%% to %.2f%%), which exceeds the maximum allowed drop of %.2f%%.',
+                $metricLabel,
+                abs($percentageDelta),
+                $baselinePercentage ?? 0.0,
+                $currentPercentage,
+                $maxDrop,
+            );
+        }
+
+        return $failures;
     }
 }

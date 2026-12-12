@@ -321,4 +321,138 @@ final class PhpStanBaselineParserTest extends TestCase
         $this->expectExceptionMessage('cannot combine "paths" with "count"');
         $parser->parseContent("parameters:\n    ignoreErrors:\n        - { message: '#x#', count: 2, paths: [src/A.php, src/B.php] }\n", 'phpstan-baseline.neon');
     }
+
+    public function testRejectsNeonListPayloadsListParametersAndPathWithPaths(): void
+    {
+        $parser = new PhpStanBaselineParser();
+
+        $cases = [
+            ["- a\n- b\n", 'must decode to a NEON map'],
+            ["[a, b]\n", 'must decode to a NEON map'],
+            ["0: a\n1: b\n", 'must decode to a NEON map'],
+            ["parameters:\n    - a\n    - b\n", 'must have a "parameters" map'],
+            ["parameters:\n    ignoreErrors:\n        - { message: '#x#', path: src/A.php, paths: [src/B.php] }\n", 'cannot combine "path" with "paths"'],
+            ["parameters:\n    ignoreErrors:\n        - { message: '#x#', path: src/A.php, paths: [] }\n", 'cannot combine "path" with "paths"'],
+        ];
+
+        foreach ($cases as [$neon, $expectedMessage]) {
+            try {
+                $parser->parseContent($neon, 'phpstan-baseline.neon');
+                self::fail(sprintf('Expected InvalidArgumentException containing "%s".', $expectedMessage));
+            } catch (InvalidArgumentException $e) {
+                self::assertStringContainsString($expectedMessage, $e->getMessage());
+            }
+        }
+    }
+
+    public function testRejectsFileIncludesEscapingWorkspaceRootViaRelativeAbsoluteOrSymlink(): void
+    {
+        $outsideDir = sys_get_temp_dir() . '/quality-notes-phpstan-outside-' . bin2hex(random_bytes(6));
+        mkdir($outsideDir, 0777, true);
+        $outsideFile = $outsideDir . '/secret.neon';
+        file_put_contents($outsideFile, "parameters:\n    ignoreErrors:\n        - { message: '#secret#', path: src/Secret.php }\n");
+
+        try {
+            $parser = new PhpStanBaselineParser();
+
+            // 1. Escape via ../
+            $relativeEscape = $this->tempDir . '/relative-escape.neon';
+            $outsideBasename = basename($outsideDir) . '/secret.neon';
+            file_put_contents($relativeEscape, "includes:\n    - ../{$outsideBasename}\n");
+
+            try {
+                $parser->parseFile($relativeEscape, $this->tempDir);
+                self::fail('Expected InvalidArgumentException for ../ include escape.');
+            } catch (InvalidArgumentException $e) {
+                self::assertStringContainsString('resolves outside the workspace root', $e->getMessage());
+            }
+
+            // 2. Escape via absolute path outside workspace
+            $absoluteEscape = $this->tempDir . '/absolute-escape.neon';
+            file_put_contents($absoluteEscape, "includes:\n    - {$outsideFile}\n");
+
+            try {
+                $parser->parseFile($absoluteEscape, $this->tempDir);
+                self::fail('Expected InvalidArgumentException for absolute include escape.');
+            } catch (InvalidArgumentException $e) {
+                self::assertStringContainsString('resolves outside the workspace root', $e->getMessage());
+            }
+
+            // 3. Escape via symlink inside workspace pointing outside workspace
+            $symlinkPath = $this->tempDir . '/build/phpstan/link.neon';
+            if (!@symlink($outsideFile, $symlinkPath)) {
+                self::markTestSkipped('Symlinks are not supported in this environment.');
+            }
+
+            $symlinkEscape = $this->tempDir . '/symlink-escape.neon';
+            file_put_contents($symlinkEscape, "includes:\n    - build/phpstan/link.neon\n");
+
+            try {
+                $parser->parseFile($symlinkEscape, $this->tempDir);
+                self::fail('Expected InvalidArgumentException for symlink file include escape.');
+            } catch (InvalidArgumentException $e) {
+                self::assertStringContainsString('resolves outside the workspace root', $e->getMessage());
+            }
+
+            // 4. Escape via symlinked directory inside workspace pointing outside workspace
+            $symlinkDirPath = $this->tempDir . '/build/phpstan/ext';
+            if (!@symlink($outsideDir, $symlinkDirPath)) {
+                self::markTestSkipped('Directory symlinks are not supported in this environment.');
+            }
+
+            $symlinkDirEscape = $this->tempDir . '/symlink-dir-escape.neon';
+            file_put_contents($symlinkDirEscape, "includes:\n    - build/phpstan/ext/secret.neon\n");
+
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage('resolves outside the workspace root');
+            $parser->parseFile($symlinkDirEscape, $this->tempDir);
+        } finally {
+            if (is_dir($outsideDir)) {
+                (new Process(['rm', '-rf', $outsideDir]))->run();
+            }
+        }
+    }
+
+    public function testRejectsContentIncludesEscapingRepositoryRoot(): void
+    {
+        $parser = new PhpStanBaselineParser();
+        $loader = static fn (string $rel): string => "parameters: {}\n";
+
+        foreach (['../outside.neon', '/etc/passwd'] as $escapingInclude) {
+            try {
+                $parser->parseContent(
+                    sprintf("includes:\n    - %s\n", $escapingInclude),
+                    'phpstan-baseline.neon',
+                    $loader,
+                );
+                self::fail(sprintf('Expected InvalidArgumentException for escaping include "%s".', $escapingInclude));
+            } catch (InvalidArgumentException $e) {
+                self::assertStringContainsString('resolves outside the workspace root', $e->getMessage());
+            }
+        }
+    }
+
+    public function testRejectsOversizedBaselineFileAndContent(): void
+    {
+        $parser = new PhpStanBaselineParser(maxFileBytes: 32);
+
+        $exactFile = $this->tempDir . '/exact.neon';
+        file_put_contents($exactFile, str_repeat('#', 32));
+        self::assertSame(0, $parser->parseFile($exactFile, $this->tempDir)->total);
+        self::assertSame(0, $parser->parseContent(str_repeat('#', 32), 'phpstan-baseline.neon')->total);
+
+        $oversizedFile = $this->tempDir . '/oversized.neon';
+        file_put_contents($oversizedFile, str_repeat('#', 33));
+
+        try {
+            $parser->parseFile($oversizedFile, $this->tempDir);
+            self::fail('Expected InvalidArgumentException for oversized file.');
+        } catch (InvalidArgumentException $e) {
+            self::assertStringContainsString('exceeds maximum allowed size of 32 bytes', $e->getMessage());
+        }
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('exceeds maximum allowed size of 32 bytes');
+        $parser->parseContent(str_repeat('#', 33), 'phpstan-baseline.neon');
+    }
 }

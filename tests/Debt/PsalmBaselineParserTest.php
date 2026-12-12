@@ -183,4 +183,23 @@ final class PsalmBaselineParserTest extends TestCase
         $this->expectExceptionMessage('Invalid "occurrences" attribute');
         $parser->parseContent('<files><file src="src/A.php"><MixedAssignment occurrences="-2"/></file></files>', 'psalm-baseline.xml');
     }
+
+    public function testRejectsOversizedBaselineFileAndContent(): void
+    {
+        $parser = new PsalmBaselineParser(maxFileBytes: 32);
+
+        $oversizedFile = $this->tempDir . '/oversized-psalm.xml';
+        file_put_contents($oversizedFile, '<files>' . str_repeat(' ', 64) . '</files>');
+
+        try {
+            $parser->parseFile($oversizedFile, $this->tempDir);
+            self::fail('Expected InvalidArgumentException for oversized Psalm file.');
+        } catch (InvalidArgumentException $e) {
+            self::assertStringContainsString('exceeds maximum allowed size of 32 bytes', $e->getMessage());
+        }
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('exceeds maximum allowed size of 32 bytes');
+        $parser->parseContent('<files>' . str_repeat(' ', 64) . '</files>', 'psalm-baseline.xml');
+    }
 }

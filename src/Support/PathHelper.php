@@ -51,6 +51,40 @@ final readonly class PathHelper
     }
 
     /**
+     * @param list<string> $workspaceRoots
+     */
+    public static function stripWorkspaceRoot(string $path, array $workspaceRoots): string
+    {
+        $normalized = self::normalizePath($path);
+
+        foreach ($workspaceRoots as $root) {
+            $normalizedRoot = rtrim(self::normalizePath($root), '/');
+            if ($normalizedRoot === '') {
+                if (str_starts_with($normalized, '/')) {
+                    $stripped = ltrim($normalized, '/');
+
+                    return $stripped !== '' ? $stripped : '.';
+                }
+
+                continue;
+            }
+
+            if ($normalized === $normalizedRoot) {
+                return '.';
+            }
+
+            $prefix = $normalizedRoot . '/';
+            if (str_starts_with($normalized, $prefix)) {
+                $stripped = substr($normalized, strlen($prefix));
+
+                return $stripped !== '' ? $stripped : '.';
+            }
+        }
+
+        return $normalized;
+    }
+
+    /**
      * @return array{string, string}
      */
     private static function extractRootPrefix(string $posix): array

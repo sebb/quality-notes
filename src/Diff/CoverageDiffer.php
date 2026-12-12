@@ -5,9 +5,15 @@ declare(strict_types=1);
 namespace Sebb\QualityNotes\Diff;
 
 use Sebb\QualityNotes\Coverage\CoverageSummary;
+use Sebb\QualityNotes\Coverage\ItemMetrics;
 
 final readonly class CoverageDiffer
 {
+    public function __construct(
+        private ItemMapDiffer $itemMapDiffer = new ItemMapDiffer(),
+    ) {
+    }
+
     public function diff(
         CoverageSummary $current,
         ?CoverageSummary $baseline = null,
@@ -15,56 +21,15 @@ final readonly class CoverageDiffer
         int $commitsBehindTarget = 0,
     ): CoverageDiff {
         if ($baseline === null) {
-            return new CoverageDiff(
-                current: $current,
-                baseline: null,
-                baselineCommit: null,
-                changedItems: [],
-                commitsBehindTarget: 0,
-            );
+            return new CoverageDiff(current: $current);
         }
 
-        $allKeys = array_unique(array_merge(
-            array_keys($baseline->items),
-            array_keys($current->items),
-        ));
-        sort($allKeys);
-
-        $changedItems = [];
-
-        foreach ($allKeys as $key) {
-            $baseItem = $baseline->items[$key] ?? null;
-            $currItem = $current->items[$key] ?? null;
-
-            if ($baseItem === null && $currItem !== null) {
-                $changedItems[$key] = new ItemDiff(
-                    name: $key,
-                    type: ItemChangeType::Added,
-                    baseline: null,
-                    current: $currItem,
-                );
-                continue;
-            }
-
-            if ($baseItem !== null && $currItem === null) {
-                $changedItems[$key] = new ItemDiff(
-                    name: $key,
-                    type: ItemChangeType::Removed,
-                    baseline: $baseItem,
-                    current: null,
-                );
-                continue;
-            }
-
-            if ($baseItem !== null && !$baseItem->equals($currItem)) {
-                $changedItems[$key] = new ItemDiff(
-                    name: $key,
-                    type: ItemChangeType::Modified,
-                    baseline: $baseItem,
-                    current: $currItem,
-                );
-            }
-        }
+        $changedItems = $this->itemMapDiffer->diff(
+            $baseline->items,
+            $current->items,
+            static fn (ItemMetrics $base, ItemMetrics $curr): bool => !$base->equals($curr),
+            static fn (string $key, ItemChangeType $type, ?ItemMetrics $base, ?ItemMetrics $curr): ItemDiff => new ItemDiff($key, $type, $base, $curr),
+        );
 
         return new CoverageDiff(
             current: $current,
