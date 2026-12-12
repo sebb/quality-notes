@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sebb\QualityNotes\Command;
 
 use InvalidArgumentException;
+use Sebb\QualityNotes\Ci\CiContext;
 use Sebb\QualityNotes\Ci\CiContextResolver;
 use Sebb\QualityNotes\Ci\CiMode;
 use Sebb\QualityNotes\Ci\CiProvider;
@@ -13,7 +14,10 @@ use Sebb\QualityNotes\Command\Input\GitNotesInput;
 use Sebb\QualityNotes\Command\Input\MetricSourceInput;
 use Sebb\QualityNotes\Command\Input\QualityGatesInput;
 use Sebb\QualityNotes\Diff\QualityComparator;
+use Sebb\QualityNotes\Diff\QualityGates;
 use Sebb\QualityNotes\Git\BaselineResolutionStrategy;
+use Sebb\QualityNotes\Git\GitRemoteAuth;
+use Sebb\QualityNotes\Snapshot\QualitySnapshot;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Attribute\MapInput;
 use Symfony\Component\Console\Attribute\Option;
@@ -119,31 +123,23 @@ final readonly class CiCommand
                 $errorOutput,
             );
 
-            if ($shouldCompare) {
-                if ($gitNotes->fetch) {
-                    $runtime->storage->fetchBranchRef($context->baseBranch, $runtime->remote, $remoteAuth);
-                    $runtime->storage->fetchNotes($runtime->ref, $runtime->remote, $context->fallbackAuthor, $remoteAuth);
-                }
-
-                $baseRef = sprintf('%s/%s', $runtime->remote, $context->baseBranch);
-                $qualityDiff = $this->comparator->compare($snapshot, $runtime->storage, $baseRef, $effectiveStrategy, $runtime->ref);
-
-                $passed = $this->reportPublisher->publishCompareReports(
-                    $qualityDiff,
-                    $gates,
-                    $context,
-                    $effectiveMarkdownOut,
-                    $comment,
-                    $effectiveGitlabCodequality,
-                    $effectiveSarif,
-                    $githubAnnotations,
-                    $output,
-                    $errorOutput,
-                );
-
-                if (!$passed) {
-                    return Command::FAILURE;
-                }
+            if ($shouldCompare && !$this->compareAndPublish(
+                $runtime,
+                $snapshot,
+                $gates,
+                $context,
+                $effectiveStrategy,
+                $gitNotes->fetch,
+                $remoteAuth,
+                $effectiveMarkdownOut,
+                $comment,
+                $effectiveGitlabCodequality,
+                $effectiveSarif,
+                $githubAnnotations,
+                $output,
+                $errorOutput,
+            )) {
+                return Command::FAILURE;
             }
 
             if ($shouldRecord) {
@@ -163,6 +159,44 @@ final readonly class CiCommand
 
             return Command::SUCCESS;
         });
+    }
+
+    private function compareAndPublish(
+        CommandRuntime $runtime,
+        QualitySnapshot $snapshot,
+        QualityGates $gates,
+        CiContext $context,
+        BaselineResolutionStrategy $strategy,
+        bool $fetch,
+        ?GitRemoteAuth $remoteAuth,
+        ?string $markdownOut,
+        bool $comment,
+        ?string $gitlabCodequality,
+        ?string $sarif,
+        bool $githubAnnotations,
+        OutputInterface $output,
+        OutputInterface $errorOutput,
+    ): bool {
+        if ($fetch) {
+            $runtime->storage->fetchBranchRef($context->baseBranch, $runtime->remote, $remoteAuth);
+            $runtime->storage->fetchNotes($runtime->ref, $runtime->remote, $context->fallbackAuthor, $remoteAuth);
+        }
+
+        $baseRef = sprintf('%s/%s', $runtime->remote, $context->baseBranch);
+        $qualityDiff = $this->comparator->compare($snapshot, $runtime->storage, $baseRef, $strategy, $runtime->ref);
+
+        return $this->reportPublisher->publishCompareReports(
+            $qualityDiff,
+            $gates,
+            $context,
+            $markdownOut,
+            $comment,
+            $gitlabCodequality,
+            $sarif,
+            $githubAnnotations,
+            $output,
+            $errorOutput,
+        );
     }
 
     private function assertNoCompareOnlyReportingFlagsInRecordMode(
