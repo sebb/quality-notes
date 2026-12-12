@@ -6,11 +6,13 @@ namespace Sebb\QualityNotes\Serializer;
 
 use InvalidArgumentException;
 use Sebb\QualityNotes\Diff\QualityDiff;
+use Sebb\QualityNotes\Snapshot\MetricSection;
 use Sebb\QualityNotes\Snapshot\QualitySnapshot;
 use stdClass;
 use Symfony\Component\PropertyInfo\Extractor\PhpDocExtractor;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
 use Symfony\Component\PropertyInfo\PropertyInfoExtractor;
+use Symfony\Component\Serializer\Encoder\EncoderInterface;
 use Symfony\Component\Serializer\Encoder\JsonEncode;
 use Symfony\Component\Serializer\Encoder\JsonEncoder;
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
@@ -19,6 +21,8 @@ use Symfony\Component\Serializer\NameConverter\CamelCaseToSnakeCaseNameConverter
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 use Symfony\Component\Serializer\Normalizer\ArrayDenormalizer;
 use Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer;
+use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
+use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Serializer;
 use Symfony\Component\Serializer\SerializerInterface;
@@ -26,7 +30,6 @@ use Symfony\Component\Serializer\SerializerInterface;
 final readonly class QualitySerializer
 {
     private const int JSON_OPTIONS = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION;
-    private const array KNOWN_SNAPSHOT_KEYS = ['version', 'coverage', 'complexity', 'types', 'debt'];
 
     public function __construct(
         private SerializerInterface $serializer,
@@ -40,6 +43,25 @@ final readonly class QualitySerializer
 
     public function serializeSnapshot(QualitySnapshot $snapshot): string
     {
+        if ($this->serializer instanceof NormalizerInterface && $this->serializer instanceof EncoderInterface) {
+            $normalized = $this->serializer->normalize($snapshot, JsonEncoder::FORMAT, [
+                AbstractObjectNormalizer::SKIP_NULL_VALUES => true,
+            ]);
+
+            if ($snapshot->extra !== [] && is_array($normalized)) {
+                foreach ($snapshot->extra as $key => $value) {
+                    $propertyName = (string) $key;
+                    if (!array_key_exists($propertyName, $normalized)) {
+                        $normalized[$propertyName] = $value;
+                    }
+                }
+            }
+
+            return $this->serializer->encode($normalized, JsonEncoder::FORMAT, [
+                JsonEncode::OPTIONS => self::JSON_OPTIONS,
+            ]) . "\n";
+        }
+
         $json = $this->serializer->serialize($snapshot, JsonEncoder::FORMAT, [
             JsonEncode::OPTIONS => self::JSON_OPTIONS,
             AbstractObjectNormalizer::SKIP_NULL_VALUES => true,
@@ -78,17 +100,34 @@ final readonly class QualitySerializer
             return new QualitySnapshot(
                 version: $version,
                 coverage: null,
-                extra: $this->extractExtraProperties($properties, includeCoverage: true),
+                extra: $this->extractExtraProperties($properties, includeKnownSections: true),
             );
         }
 
-        if (!array_key_exists('coverage', $properties) && array_key_exists('project', $properties)) {
+        $hasAnySection = array_any(
+            MetricSection::cases(),
+            static fn (MetricSection $section): bool => array_key_exists($section->value, $properties),
+        );
+        if (
+            !$hasAnySection
+            && array_key_exists('project', $properties)
+            && $properties['project'] instanceof stdClass
+            && (property_exists($properties['project'], 'statements') || array_key_exists('items', $properties))
+        ) {
             throw new InvalidArgumentException('Legacy flat coverage note format is not supported.');
         }
 
-        /** @var QualitySnapshot $snapshot */
-        $snapshot = $this->serializer->deserialize($json, QualitySnapshot::class, JsonEncoder::FORMAT);
-        $extra = $this->extractExtraProperties($properties, includeCoverage: false);
+        if ($this->serializer instanceof DenormalizerInterface) {
+            $knownData = $this->convertObjectsToArrays(
+                array_intersect_key($properties, array_flip(self::knownSnapshotKeys())),
+            );
+            $snapshot = $this->serializer->denormalize($knownData, QualitySnapshot::class, JsonEncoder::FORMAT);
+        } else {
+            /** @var QualitySnapshot $snapshot */
+            $snapshot = $this->serializer->deserialize($json, QualitySnapshot::class, JsonEncoder::FORMAT);
+        }
+
+        $extra = $this->extractExtraProperties($properties, includeKnownSections: false);
 
         if ($extra === []) {
             return $snapshot;
@@ -105,13 +144,27 @@ final readonly class QualitySerializer
     }
 
     /**
+     * @return list<string>
+     */
+    private static function knownSnapshotKeys(): array
+    {
+        return [
+            'version',
+            ...array_map(
+                static fn (MetricSection $section): string => $section->value,
+                MetricSection::cases(),
+            ),
+        ];
+    }
+
+    /**
      * @param array<int|string, mixed> $properties
      *
      * @return array<array-key, mixed>
      */
-    private function extractExtraProperties(array $properties, bool $includeCoverage): array
+    private function extractExtraProperties(array $properties, bool $includeKnownSections): array
     {
-        $excluded = $includeCoverage ? ['version'] : self::KNOWN_SNAPSHOT_KEYS;
+        $excluded = $includeKnownSections ? ['version'] : self::knownSnapshotKeys();
         $extra = [];
 
         foreach ($properties as $key => $value) {
@@ -122,6 +175,19 @@ final readonly class QualitySerializer
         }
 
         return $extra;
+    }
+
+    private function convertObjectsToArrays(mixed $value): mixed
+    {
+        if ($value instanceof stdClass) {
+            $value = get_object_vars($value);
+        }
+
+        if (is_array($value)) {
+            return array_map($this->convertObjectsToArrays(...), $value);
+        }
+
+        return $value;
     }
 
     public function serializeDiff(QualityDiff $diff): string

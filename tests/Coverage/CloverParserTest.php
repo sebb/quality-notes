@@ -274,4 +274,121 @@ final class CloverParserTest extends TestCase
         self::assertSame(29, $hotspot->line);
         self::assertSame(30.01, $hotspot->value);
     }
+
+    public function testThrowsWithXmlErrorDetailsAndRestoresLibxmlState(): void
+    {
+        $parser = new CloverParser();
+
+        try {
+            $parser->parseXml("<coverage>\n  <broken");
+            self::fail('Expected InvalidArgumentException to be thrown.');
+        } catch (InvalidArgumentException $exception) {
+            self::assertStringStartsWith('Invalid Clover XML content.', $exception->getMessage());
+            self::assertStringContainsString('line 2', $exception->getMessage());
+            self::assertStringContainsString('column', $exception->getMessage());
+        }
+
+        self::assertSame([], libxml_get_errors());
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Invalid Clover XML content.');
+        $parser->parseXml('');
+    }
+
+    public function testIgnoresExternalNetworkDtdAndEntitiesSafely(): void
+    {
+        $xml = <<<'XML'
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE coverage SYSTEM "http://127.0.0.1:1/nonexistent.dtd" [
+          <!ENTITY xxe SYSTEM "http://127.0.0.1:1/secret.txt">
+        ]>
+        <coverage generated="1700000000">
+          <project timestamp="1700000000">
+            <file name="/app/src/Safe.php">
+              <class name="App\Safe"/>
+              <metrics statements="10" coveredstatements="9"/>
+            </file>
+            <metrics statements="10" coveredstatements="9"/>
+          </project>
+        </coverage>
+        XML;
+
+        $summary = (new CloverParser())->parseXml($xml, '/app');
+
+        self::assertArrayHasKey('App\Safe', $summary->items);
+        self::assertSame(90.0, $summary->items['App\Safe']->percentage);
+    }
+
+    public function testIgnoresNonFiniteCrapValues(): void
+    {
+        $xml = <<<'XML'
+        <?xml version="1.0" encoding="UTF-8"?>
+        <coverage generated="1700000000">
+          <project timestamp="1700000000">
+            <file name="/app/src/Overflow.php">
+              <class name="App\Overflow"/>
+              <line num="10" type="method" name="huge" complexity="1" crap="1e999" count="0"/>
+              <line num="11" type="method" name="posInf" complexity="1" crap="INF" count="0"/>
+              <line num="12" type="method" name="negInf" complexity="1" crap="-INF" count="0"/>
+              <line num="13" type="method" name="nanVal" complexity="1" crap="NaN" count="0"/>
+              <line num="14" type="method" name="valid" complexity="3" crap="12.5" count="1"/>
+              <metrics statements="10" coveredstatements="8"/>
+            </file>
+            <file name="/app/src/OnlyInfinite.php">
+              <class name="App\OnlyInfinite"/>
+              <line num="5" type="method" name="hugeOnly" complexity="1" crap="1e999" count="0"/>
+              <metrics statements="5" coveredstatements="5"/>
+            </file>
+            <metrics statements="15" coveredstatements="13"/>
+          </project>
+        </coverage>
+        XML;
+
+        $summary = (new CloverParser())->parseXml($xml, '/app');
+
+        self::assertSame(12.5, $summary->project->maxCrap);
+        self::assertSame(0, $summary->project->crapHotspots);
+        self::assertSame(12.5, $summary->items['App\Overflow']->maxCrap);
+        self::assertSame(0, $summary->items['App\Overflow']->crapHotspots);
+        self::assertNull($summary->items['App\OnlyInfinite']->maxCrap);
+        self::assertNull($summary->items['App\OnlyInfinite']->crapHotspots);
+        self::assertSame([], $summary->metadata->crapHotspots);
+
+        $json = QualitySerializer::createDefault()->serializeSnapshot(new QualitySnapshot(coverage: $summary));
+        self::assertStringContainsString('"max_crap": 12.5', $json);
+    }
+
+    public function testFiltersAnonymousClassesWhenResolvingItemKey(): void
+    {
+        $xml = <<<'XML'
+        <?xml version="1.0" encoding="UTF-8"?>
+        <coverage generated="1700000000">
+          <project timestamp="1700000000">
+            <file name="/app/src/Demo.php">
+              <class name="App\Service\Demo"/>
+              <class name="App\Service\Demo@anonymous/src/Demo.php:12$1"/>
+              <class name=""/>
+              <metrics statements="20" coveredstatements="18"/>
+            </file>
+            <file name="/app/src/script.php">
+              <class name="class@anonymous/src/script.php:3$0"/>
+              <metrics statements="10" coveredstatements="5"/>
+            </file>
+            <file name="/app/src/Multi.php">
+              <class name="App\First"/>
+              <class name="App\Second"/>
+              <metrics statements="10" coveredstatements="10"/>
+            </file>
+            <metrics statements="40" coveredstatements="33"/>
+          </project>
+        </coverage>
+        XML;
+
+        $summary = (new CloverParser())->parseXml($xml, '/app');
+
+        self::assertCount(3, $summary->items);
+        self::assertArrayHasKey('App\Service\Demo', $summary->items);
+        self::assertArrayHasKey('src/script.php', $summary->items);
+        self::assertArrayHasKey('src/Multi.php', $summary->items);
+    }
 }

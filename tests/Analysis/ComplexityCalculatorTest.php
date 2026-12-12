@@ -380,6 +380,186 @@ final class ComplexityCalculatorTest extends TestCase
         );
     }
 
+    public function testAlternatingBooleanChainsAndLogicalXor(): void
+    {
+        [$orAndOrCyc, $orAndOrCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c, bool $d): bool
+            {
+                return $a || $b && $c || $d;
+            }
+        }
+        PHP);
+        self::assertSame(4, $orAndOrCyc);
+        self::assertSame(3, $orAndOrCog);
+
+        [$orChainCyc, $orChainCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c): bool
+            {
+                return $a || $b || $c;
+            }
+        }
+        PHP);
+        self::assertSame(3, $orChainCyc);
+        self::assertSame(1, $orChainCog);
+
+        [, $xorSingleCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b): bool
+            {
+                return $a xor $b;
+            }
+        }
+        PHP);
+        self::assertSame(1, $xorSingleCog);
+
+        [, $xorChainCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c): bool
+            {
+                return $a xor $b xor $c;
+            }
+        }
+        PHP);
+        self::assertSame(1, $xorChainCog);
+
+        [, $andXorCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c): bool
+            {
+                return $a && $b xor $c;
+            }
+        }
+        PHP);
+        self::assertSame(2, $andXorCog);
+
+        [, $mixedXorCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c, bool $d): bool
+            {
+                return $a || $b xor $c && $d;
+            }
+        }
+        PHP);
+        self::assertSame(3, $mixedXorCog);
+    }
+
+    public function testBooleanNotAndNestedCallsInBooleanChains(): void
+    {
+        [, $unaryNotCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c): bool
+            {
+                return $a && !$b && $c;
+            }
+        }
+        PHP);
+        self::assertSame(1, $unaryNotCog);
+
+        [, $negatedOrCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c): bool
+            {
+                return !($a || $b) || $c;
+            }
+        }
+        PHP);
+        self::assertSame(2, $negatedOrCog);
+
+        [, $negatedAndCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c): bool
+            {
+                return $a && !($b && $c);
+            }
+        }
+        PHP);
+        self::assertSame(2, $negatedAndCog);
+
+        [, $nestedCallCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $x, bool $y): bool
+            {
+                return $a && foo($x || $y) && $b;
+            }
+        }
+        PHP);
+        self::assertSame(2, $nestedCallCog);
+    }
+
+    public function testPropertyHookAndClassLikeBoundariesDoNotLeakIntoEnclosingMethod(): void
+    {
+        [$ctorCyc, $ctorCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function __construct(
+                public string $name {
+                    set (string $value) {
+                        if ($value !== '') {
+                            $this->name = $value;
+                        }
+                    }
+                },
+            ) {
+            }
+        }
+        PHP);
+        self::assertSame(1, $ctorCyc);
+        self::assertSame(0, $ctorCog);
+
+        [$methodCyc, $methodCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function make(): object
+            {
+                return new class {
+                    public string $label = '' {
+                        set {
+                            $this->label = $value !== '' ? $value : 'default';
+                        }
+                    }
+                };
+            }
+        }
+        PHP);
+        self::assertSame(1, $methodCyc);
+        self::assertSame(0, $methodCog);
+    }
+
+    public function testDirectRecursionIgnoresNonCallNodes(): void
+    {
+        [$cyc, $cog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            private int $recurse = 0;
+
+            public function recurse(int $n): int
+            {
+                $recurse = $this->recurse;
+                if ($n > 0) {
+                    return $this->recurse($n - 1);
+                }
+
+                return $recurse;
+            }
+        }
+        PHP);
+
+        self::assertSame(2, $cyc);
+        self::assertSame(2, $cog);
+    }
+
     /**
      * @return array{int, int}
      */

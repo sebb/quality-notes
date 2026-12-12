@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Sebb\QualityNotes\Coverage;
 
 use InvalidArgumentException;
+use LibXMLError;
 use Sebb\QualityNotes\Snapshot\ItemLocation;
 use Sebb\QualityNotes\Snapshot\MethodHotspot;
 use Sebb\QualityNotes\Snapshot\SourceMetadata;
+use Sebb\QualityNotes\Support\PathHelper;
 use SimpleXMLElement;
 
 final readonly class CloverParser
@@ -34,9 +36,7 @@ final readonly class CloverParser
         $projectStatements = (int) $projectMetricsNode['statements'];
         $projectCovered = (int) $projectMetricsNode['coveredstatements'];
 
-        $normalizedRoot = $workspaceRoot !== null && $workspaceRoot !== ''
-            ? rtrim(str_replace('\\', '/', $workspaceRoot), '/') . '/'
-            : null;
+        $rootPrefixes = $this->buildRootPrefixes($workspaceRoot);
 
         $items = [];
         $itemLocations = [];
@@ -46,7 +46,7 @@ final readonly class CloverParser
         $fileNodes = $xml->xpath('//file') ?: [];
 
         foreach ($fileNodes as $fileNode) {
-            $relativePath = $this->resolveRelativePath($fileNode, $normalizedRoot);
+            $relativePath = $this->resolveRelativePath($fileNode, $rootPrefixes);
             $key = $this->resolveItemKey($fileNode, $relativePath);
             $extracted = $this->extractFileItem($fileNode, $key, $relativePath);
             if ($extracted === null) {
@@ -87,10 +87,11 @@ final readonly class CloverParser
     private function loadXml(string $xmlContent): SimpleXMLElement
     {
         $previousUseErrors = libxml_use_internal_errors(true);
+        libxml_clear_errors();
         try {
-            $xml = simplexml_load_string($xmlContent);
+            $xml = simplexml_load_string($xmlContent, SimpleXMLElement::class, LIBXML_NONET | LIBXML_COMPACT);
             if (!$xml instanceof SimpleXMLElement) {
-                throw new InvalidArgumentException('Invalid Clover XML content.');
+                throw new InvalidArgumentException($this->formatXmlErrorMessage(libxml_get_errors()));
             }
         } finally {
             libxml_clear_errors();
@@ -102,6 +103,23 @@ final readonly class CloverParser
         }
 
         return $xml;
+    }
+
+    /**
+     * @param list<LibXMLError> $errors
+     */
+    private function formatXmlErrorMessage(array $errors): string
+    {
+        if ($errors === []) {
+            return 'Invalid Clover XML content.';
+        }
+
+        $details = array_map(
+            static fn (LibXMLError $error): string => sprintf('%s (line %d, column %d)', trim($error->message), $error->line, $error->column),
+            $errors,
+        );
+
+        return sprintf('Invalid Clover XML content. %s', implode('; ', $details));
     }
 
     /**
@@ -151,8 +169,13 @@ final readonly class CloverParser
                 continue;
             }
 
+            $crapValue = (float) $rawCrap;
+            if (!is_finite($crapValue)) {
+                continue;
+            }
+
             $hasCrap = true;
-            $crap = round((float) $rawCrap, 2);
+            $crap = round($crapValue, 2);
             $maxCrap = $maxCrap === null ? $crap : max($maxCrap, $crap);
             if ($crap > ItemMetrics::CRAP_HOTSPOT_THRESHOLD) {
                 ++$hotspots;
@@ -172,29 +195,43 @@ final readonly class CloverParser
 
     private function resolveItemKey(SimpleXMLElement $fileNode, string $relativePath): string
     {
-        if (count($fileNode->class) === 1) {
-            $className = trim((string) $fileNode->class[0]['name']);
-            if ($className !== '') {
-                return ltrim($className, '\\');
+        $namedClasses = [];
+        foreach ($fileNode->class as $classNode) {
+            $name = ltrim(trim((string) $classNode['name']), '\\');
+            if ($name === '' || str_contains($name, '@anonymous') || str_contains($name, "\0")) {
+                continue;
             }
+
+            $namedClasses[] = $name;
+        }
+
+        if (count($namedClasses) === 1) {
+            return $namedClasses[0];
         }
 
         return $relativePath;
     }
 
-    private function resolveRelativePath(SimpleXMLElement $fileNode, ?string $normalizedRoot): string
+    /**
+     * @return list<string>
+     */
+    private function buildRootPrefixes(?string $workspaceRoot): array
+    {
+        return array_map(
+            static fn (string $root): string => $root . '/',
+            PathHelper::resolveWorkspaceRoots($workspaceRoot),
+        );
+    }
+
+    /**
+     * @param list<string> $rootPrefixes
+     */
+    private function resolveRelativePath(SimpleXMLElement $fileNode, array $rootPrefixes): string
     {
         $filePath = str_replace('\\', '/', (string) $fileNode['name']);
-        if ($normalizedRoot !== null) {
-            $realRoot = realpath(rtrim($normalizedRoot, '/'));
-            $realPrefix = $realRoot !== false ? rtrim(str_replace('\\', '/', $realRoot), '/') . '/' : null;
-
-            if (str_starts_with($filePath, $normalizedRoot)) {
-                return substr($filePath, strlen($normalizedRoot));
-            }
-
-            if ($realPrefix !== null && str_starts_with($filePath, $realPrefix)) {
-                return substr($filePath, strlen($realPrefix));
+        foreach ($rootPrefixes as $prefix) {
+            if (str_starts_with($filePath, $prefix)) {
+                return substr($filePath, strlen($prefix));
             }
         }
 
