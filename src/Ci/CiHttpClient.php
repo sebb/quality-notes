@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sebb\QualityNotes\Ci;
 
 use RuntimeException;
+use SensitiveParameter;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
@@ -23,14 +24,15 @@ final readonly class CiHttpClient
     /**
      * @param array<string, string> $headers
      */
-    public function request(string $method, string $url, array $headers = [], ?string $body = null): HttpResponse
+    public function request(string $method, string $url, #[SensitiveParameter] array $headers = [], ?string $body = null): HttpResponse
     {
         $currentMethod = $method;
         $currentUrl = $url;
+        $currentHeaders = $headers;
         $currentBody = $body;
 
         for ($redirectCount = 0;; ++$redirectCount) {
-            $response = $this->sendRequest($currentMethod, $currentUrl, $headers, $currentBody);
+            $response = $this->sendRequest($currentMethod, $currentUrl, $currentHeaders, $currentBody);
             $location = $this->extractRedirectLocation($response);
             if ($location === null) {
                 return $response;
@@ -48,6 +50,7 @@ final readonly class CiHttpClient
             if ($response->statusCode === 303 || (in_array($response->statusCode, [301, 302], true) && strtoupper($currentMethod) === 'POST')) {
                 $currentMethod = 'GET';
                 $currentBody = null;
+                $currentHeaders = $this->stripBodyHeaders($currentHeaders);
             }
 
             $currentUrl = $nextUrl;
@@ -77,7 +80,7 @@ final readonly class CiHttpClient
     /**
      * @param array<string, string> $headers
      */
-    private function sendRequest(string $method, string $url, array $headers, ?string $body): HttpResponse
+    private function sendRequest(string $method, string $url, #[SensitiveParameter] array $headers, ?string $body): HttpResponse
     {
         if (!str_starts_with(strtolower($url), 'https://')) {
             throw new RuntimeException(sprintf('Refusing to send CI HTTP request to non-HTTPS URL "%s".', $url));
@@ -126,6 +129,25 @@ final readonly class CiHttpClient
         );
     }
 
+    /**
+     * @param array<string, string> $headers
+     *
+     * @return array<string, string>
+     */
+    private function stripBodyHeaders(array $headers): array
+    {
+        $filtered = [];
+        foreach ($headers as $name => $value) {
+            if (in_array(strtolower($name), ['content-type', 'content-length'], true)) {
+                continue;
+            }
+
+            $filtered[$name] = $value;
+        }
+
+        return $filtered;
+    }
+
     private function extractRedirectLocation(HttpResponse $response): ?string
     {
         if (!in_array($response->statusCode, [301, 302, 303, 307, 308], true)) {
@@ -139,7 +161,7 @@ final readonly class CiHttpClient
 
     private function resolveRedirectUrl(string $baseUrl, string $location): string
     {
-        if (str_contains($location, '://')) {
+        if (preg_match('/^[a-zA-Z][a-zA-Z0-9+.-]*:/', $location) === 1) {
             return $location;
         }
 
@@ -150,7 +172,76 @@ final readonly class CiHttpClient
         $parts = parse_url($baseUrl);
         $host = is_array($parts) ? ($parts['host'] ?? '') : '';
         $port = is_array($parts) && isset($parts['port']) ? ':' . $parts['port'] : '';
+        $basePath = is_array($parts) && isset($parts['path']) && $parts['path'] !== '' ? $parts['path'] : '/';
+        $baseQuery = is_array($parts) ? ($parts['query'] ?? null) : null;
 
-        return sprintf('https://%s%s%s', $host, $port, str_starts_with($location, '/') ? $location : '/' . $location);
+        if (str_starts_with($location, '#')) {
+            return sprintf(
+                'https://%s%s%s%s%s',
+                $host,
+                $port,
+                $basePath,
+                $baseQuery !== null ? '?' . $baseQuery : '',
+                $location,
+            );
+        }
+
+        if (str_starts_with($location, '?')) {
+            return sprintf('https://%s%s%s%s', $host, $port, $basePath, $location);
+        }
+
+        $suffixPos = strcspn($location, '?#');
+        $refPath = substr($location, 0, $suffixPos);
+        $suffix = substr($location, $suffixPos);
+
+        if (str_starts_with($refPath, '/')) {
+            $targetPath = $this->removeDotSegments($refPath);
+        } else {
+            $lastSlash = strrpos($basePath, '/');
+            $baseDir = $lastSlash === false ? '/' : substr($basePath, 0, $lastSlash + 1);
+            $targetPath = $this->removeDotSegments($baseDir . $refPath);
+        }
+
+        return sprintf('https://%s%s%s%s', $host, $port, $targetPath, $suffix);
+    }
+
+    private function removeDotSegments(string $path): string
+    {
+        $input = $path;
+        $output = '';
+
+        while ($input !== '') {
+            if (str_starts_with($input, '../')) {
+                $input = substr($input, 3);
+            } elseif (str_starts_with($input, './')) {
+                $input = substr($input, 2);
+            } elseif (str_starts_with($input, '/./')) {
+                $input = '/' . substr($input, 3);
+            } elseif ($input === '/.') {
+                $input = '/';
+            } elseif (str_starts_with($input, '/../')) {
+                $input = '/' . substr($input, 4);
+                $lastSlash = strrpos($output, '/');
+                $output = $lastSlash === false ? '' : substr($output, 0, $lastSlash);
+            } elseif ($input === '/..') {
+                $input = '/';
+                $lastSlash = strrpos($output, '/');
+                $output = $lastSlash === false ? '' : substr($output, 0, $lastSlash);
+            } elseif ($input === '.' || $input === '..') {
+                $input = '';
+            } else {
+                $segmentStart = str_starts_with($input, '/') ? 1 : 0;
+                $nextSlash = strpos($input, '/', $segmentStart);
+                if ($nextSlash === false) {
+                    $output .= $input;
+                    $input = '';
+                } else {
+                    $output .= substr($input, 0, $nextSlash);
+                    $input = substr($input, $nextSlash);
+                }
+            }
+        }
+
+        return $output;
     }
 }

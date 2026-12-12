@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Sebb\QualityNotes\Ci\CiContext;
 use Sebb\QualityNotes\Ci\CiContextResolver;
 use Sebb\QualityNotes\Ci\CiProvider;
+use Sebb\QualityNotes\Ci\GitRemoteAuthFactory;
 use Sebb\QualityNotes\Git\GitAuthor;
 use Sebb\QualityNotes\Git\GitRemoteAuth;
 
@@ -131,7 +132,7 @@ final class CiContextResolverTest extends TestCase
             'GIT_CONFIG_COUNT' => '1',
             'GIT_CONFIG_KEY_0' => 'http.https://gitlab.example.com/org/repo.git.extraHeader',
             'GIT_CONFIG_VALUE_0' => 'Authorization: Basic ' . base64_encode('gitlab-ci-token:tok+en/123'),
-        ], $authFromClean->toGitEnv());
+        ], $authFromClean->toGitEnv([]));
 
         $authStrippedUserInfo = $gitLabContext->buildGitRemoteAuth('https://gitlab-ci-token:old@gitlab.example.com:8443/org/repo.git');
         self::assertInstanceOf(GitRemoteAuth::class, $authStrippedUserInfo);
@@ -162,6 +163,86 @@ final class CiContextResolverTest extends TestCase
             gitPushToken: 'secret',
         );
         self::assertNull($gitHubContext->buildGitRemoteAuth('https://github.com/org/repo.git'));
+
+        $factory = new GitRemoteAuthFactory();
+        $fromFactory = $factory->createFromCiContext($gitLabContext, 'https://user:old@gitlab.example.com/org/repo.git');
+        self::assertInstanceOf(GitRemoteAuth::class, $fromFactory);
+        self::assertSame('https://gitlab.example.com/org/repo.git', $fromFactory->remoteUrl);
+        self::assertSame('tok+en/123', $fromFactory->secretToRedact);
+        self::assertNull($factory->createFromCiContext($gitHubContext, 'https://github.com/org/repo.git'));
+    }
+
+    public function testMasksSensitiveTokensInCiContextDebugInfo(): void
+    {
+        $contextWithSecrets = new CiContext(
+            provider: CiProvider::GitLab,
+            baseBranch: 'main',
+            isDefaultBranchPush: false,
+            commentToken: 'glpat-secret-comment',
+            gitPushToken: 'glpat-secret-push',
+        );
+
+        $debug = $contextWithSecrets->__debugInfo();
+        self::assertSame('***', $debug['commentToken']);
+        self::assertSame('***', $debug['gitPushToken']);
+
+        $dumped = print_r($contextWithSecrets, true);
+        self::assertStringNotContainsString('glpat-secret-comment', $dumped);
+        self::assertStringNotContainsString('glpat-secret-push', $dumped);
+
+        $contextWithNulls = new CiContext(
+            provider: CiProvider::GitHub,
+            baseBranch: 'main',
+            isDefaultBranchPush: false,
+            commentToken: null,
+            gitPushToken: '',
+        );
+
+        $nullDebug = $contextWithNulls->__debugInfo();
+        self::assertNull($nullDebug['commentToken']);
+        self::assertSame('', $nullDebug['gitPushToken']);
+    }
+
+    public function testDoesNotTreatGitHubTagPushMatchingDefaultBranchAsDefaultBranchPush(): void
+    {
+        $resolver = new CiContextResolver();
+
+        $tagByType = $resolver->resolve(env: [
+            'GITHUB_ACTIONS' => 'true',
+            'GITHUB_EVENT_NAME' => 'push',
+            'GITHUB_REF_NAME' => 'main',
+            'GITHUB_REF_TYPE' => 'tag',
+        ]);
+        self::assertFalse($tagByType->isDefaultBranchPush);
+
+        $tagByRef = $resolver->resolve(env: [
+            'GITHUB_ACTIONS' => 'true',
+            'GITHUB_EVENT_NAME' => 'push',
+            'GITHUB_REF_NAME' => 'main',
+            'GITHUB_REF' => 'refs/tags/main',
+        ]);
+        self::assertFalse($tagByRef->isDefaultBranchPush);
+
+        $tagWithOverride = $resolver->resolve(
+            requestedProvider: CiProvider::GitHub,
+            baseBranchOverride: 'v1.0.0',
+            env: [
+                'GITHUB_EVENT_NAME' => 'push',
+                'GITHUB_REF_NAME' => 'v1.0.0',
+                'GITHUB_REF_TYPE' => 'tag',
+                'GITHUB_REF' => 'refs/tags/v1.0.0',
+            ],
+        );
+        self::assertFalse($tagWithOverride->isDefaultBranchPush);
+
+        $branchPush = $resolver->resolve(env: [
+            'GITHUB_ACTIONS' => 'true',
+            'GITHUB_EVENT_NAME' => 'push',
+            'GITHUB_REF_NAME' => 'main',
+            'GITHUB_REF_TYPE' => 'branch',
+            'GITHUB_REF' => 'refs/heads/main',
+        ]);
+        self::assertTrue($branchPush->isDefaultBranchPush);
     }
 
     public function testResolvesGitHubPullRequestAndRepositoryDefaultBranchFromEventFile(): void
@@ -240,6 +321,12 @@ final class CiContextResolverTest extends TestCase
             ])->pullRequestId);
 
             file_put_contents($eventFile, json_encode(['pull_request' => ['number' => 'not-a-number']], JSON_THROW_ON_ERROR));
+            self::assertNull($resolver->resolve(env: [
+                'GITHUB_ACTIONS' => 'true',
+                'GITHUB_EVENT_PATH' => $eventFile,
+            ])->pullRequestId);
+
+            file_put_contents($eventFile, json_encode(['pull_request' => ['number' => "5\n"]], JSON_THROW_ON_ERROR));
             self::assertNull($resolver->resolve(env: [
                 'GITHUB_ACTIONS' => 'true',
                 'GITHUB_EVENT_PATH' => $eventFile,

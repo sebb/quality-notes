@@ -6,6 +6,7 @@ namespace Sebb\QualityNotes\Ci;
 
 use Sebb\QualityNotes\Git\GitAuthor;
 use Sebb\QualityNotes\Git\GitRemoteAuth;
+use SensitiveParameter;
 
 final readonly class CiContext
 {
@@ -16,7 +17,9 @@ final readonly class CiContext
         public ?string $pullRequestId = null,
         public ?string $apiBaseUrl = null,
         public ?string $repositoryId = null,
+        #[SensitiveParameter]
         public ?string $commentToken = null,
+        #[SensitiveParameter]
         public ?string $gitPushToken = null,
         public ?string $gitProjectUrl = null,
         public ?string $stepSummaryPath = null,
@@ -25,44 +28,29 @@ final readonly class CiContext
     ) {
     }
 
-    public function buildGitRemoteAuth(?string $existingRemoteUrl): ?GitRemoteAuth
+    /**
+     * @return array<string, mixed>
+     */
+    public function __debugInfo(): array
     {
-        if ($this->provider !== CiProvider::GitLab || $this->gitPushToken === null || $this->gitPushToken === '') {
-            return null;
-        }
-
-        $targetUrl = $existingRemoteUrl;
-        if ($targetUrl === null) {
-            if ($this->gitProjectUrl === null) {
-                return null;
-            }
-
-            $projectUrl = rtrim($this->gitProjectUrl, '/');
-            $targetUrl = str_ends_with($projectUrl, '.git') ? $projectUrl : $projectUrl . '.git';
-        }
-
-        if (!str_starts_with(strtolower($targetUrl), 'https://')) {
-            return null;
-        }
-
-        $cleanUrl = $this->stripHttpsUserInfo($targetUrl);
-        if ($cleanUrl === null) {
-            return null;
-        }
-
-        return new GitRemoteAuth(
-            remoteUrl: $cleanUrl,
-            authorizationHeader: 'Basic ' . base64_encode('gitlab-ci-token:' . $this->gitPushToken),
-            secretToRedact: $this->gitPushToken,
-        );
+        return [
+            'provider' => $this->provider,
+            'baseBranch' => $this->baseBranch,
+            'isDefaultBranchPush' => $this->isDefaultBranchPush,
+            'pullRequestId' => $this->pullRequestId,
+            'apiBaseUrl' => $this->apiBaseUrl,
+            'repositoryId' => $this->repositoryId,
+            'commentToken' => $this->commentToken === null ? null : ($this->commentToken !== '' ? '***' : ''),
+            'gitPushToken' => $this->gitPushToken === null ? null : ($this->gitPushToken !== '' ? '***' : ''),
+            'gitProjectUrl' => $this->gitProjectUrl,
+            'stepSummaryPath' => $this->stepSummaryPath,
+            'runUrl' => $this->runUrl,
+            'fallbackAuthor' => $this->fallbackAuthor,
+        ];
     }
 
-    private function stripHttpsUserInfo(string $url): ?string
+    public function buildGitRemoteAuth(?string $existingRemoteUrl): ?GitRemoteAuth
     {
-        if (preg_match('#^(https://)(?:[^/@]*@)?([^/@]+)(/.*)?$#i', $url, $matches) !== 1) {
-            return null;
-        }
-
-        return sprintf('%s%s%s', $matches[1], $matches[2], $matches[3] ?? '');
+        return (new GitRemoteAuthFactory())->createFromCiContext($this, $existingRemoteUrl);
     }
 }
