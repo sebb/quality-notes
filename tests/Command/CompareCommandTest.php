@@ -7,20 +7,23 @@ namespace Sebb\QualityNotes\Tests\Command;
 use PHPUnit\Framework\TestCase;
 use Sebb\QualityNotes\Coverage\CoverageSummary;
 use Sebb\QualityNotes\Coverage\ItemMetrics;
+use Sebb\QualityNotes\Debt\DebtSummary;
+use Sebb\QualityNotes\Debt\ToolDebtSummary;
 use Sebb\QualityNotes\Git\BaselineResolutionStrategy;
 use Sebb\QualityNotes\Snapshot\MetricSection;
 use Sebb\QualityNotes\Snapshot\QualitySnapshot;
+use Sebb\QualityNotes\Tests\Support\CloverXmlBuilder;
 use Sebb\QualityNotes\Tests\Support\GitRepository;
 use Sebb\QualityNotes\Tests\Support\TestContainerFactory;
 use Symfony\Component\Console\Command\Command;
 
-final class RecordAndCompareCommandTest extends TestCase
+final class CompareCommandTest extends TestCase
 {
     private GitRepository $git;
 
     protected function setUp(): void
     {
-        $this->git = GitRepository::create('quality-notes-commands', withRemote: true);
+        $this->git = GitRepository::create('quality-notes-compare-command', withRemote: true);
     }
 
     protected function tearDown(): void
@@ -28,86 +31,50 @@ final class RecordAndCompareCommandTest extends TestCase
         $this->git->cleanup();
     }
 
-    public function testRecordPushFetchAndCompareAcrossRemoteAndBranches(): void
+    public function testCompareFetchAndFormatsWithQualityGates(): void
     {
-        // 1. Commit 1 on main (with coverage note: 80%) and push both branch and note to origin
-        file_put_contents($this->git->repoDir . '/file.txt', "commit 1\n");
-        $this->git->runGit(['add', 'file.txt']);
-        $this->git->runGit(['commit', '-m', 'Initial commit on main']);
-        $commit1Sha = $this->git->runGit(['rev-parse', 'HEAD']);
+        $storage = TestContainerFactory::createStorage($this->git->repoDir);
+
+        // 1. Commit 1 on main (80% coverage) pushed to origin
+        $commit1Sha = $this->git->commitSnapshot(
+            $storage,
+            'file.txt',
+            'Initial commit on main',
+            new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 80))),
+            content: "commit 1\n",
+        );
         $this->git->runGit(['push', '-u', 'origin', 'main']);
 
-        $clover1 = $this->git->repoDir . '/coverage-1.xml';
-        file_put_contents($clover1, $this->buildCloverXml(100, 80));
-
-        $storage = TestContainerFactory::createStorage($this->git->repoDir);
-        $recordTester = TestContainerFactory::createCommandTester('record', $storage);
-        $exitCode = $recordTester->execute([
-            '--clover' => $clover1,
-            '--workspace' => $this->git->repoDir,
-            '--push' => true,
-        ]);
-        self::assertSame(Command::SUCCESS, $exitCode);
-        self::assertStringContainsString('Pushed refs/notes/quality to origin.', $recordTester->getDisplay());
-
-        // 2. Commit 2 on main with another note pushed
-        file_put_contents($this->git->repoDir . '/file.txt', "commit 2\n");
-        $this->git->runGit(['add', 'file.txt']);
-        $this->git->runGit(['commit', '-m', 'Second commit on main']);
-        $commit2Sha = $this->git->runGit(['rev-parse', 'HEAD']);
-        $this->git->runGit(['push', 'origin', 'main']);
-
-        $clover2 = $this->git->repoDir . '/coverage-2.xml';
-        file_put_contents($clover2, $this->buildCloverXml(100, 82));
-
-        $exitCode2 = $recordTester->execute([
-            '--clover' => $clover2,
-            '--workspace' => $this->git->repoDir,
-            '--push' => true,
-        ]);
-        self::assertSame(Command::SUCCESS, $exitCode2);
-
-        // 3. Commit 3 on main WITHOUT a coverage note (simulating [skip ci] or docs commit)
-        file_put_contents($this->git->repoDir . '/file.txt', "commit 3\n");
-        $this->git->runGit(['add', 'file.txt']);
-        $this->git->runGit(['commit', '-m', 'Docs commit without coverage note']);
-        $this->git->runGit(['push', 'origin', 'main']);
-
-        // 4. Branch off main for a feature PR and verify walk-back + direct strategy
-        $this->git->runGit(['checkout', '-b', 'feature/improve-tests']);
-        file_put_contents($this->git->repoDir . '/file.txt', "feature commit\n");
-        $this->git->runGit(['add', 'file.txt']);
-        $this->git->runGit(['commit', '-m', 'Add feature tests']);
-
-        // Delete local notes ref so CompareCommand must fetch them from origin
-        $this->git->runGit(['update-ref', '-d', 'refs/notes/quality']);
-
-        $storage->fetchNotes();
-        self::assertNull($storage->resolveBaseline('origin/main', BaselineResolutionStrategy::MergeBase, maxWalkBack: 0));
-
-        // Verify resolveBaseline walks back from Commit 3 (merge-base) to Commit 2
-        $resolved = $storage->resolveBaseline(
-            'origin/main',
-            BaselineResolutionStrategy::MergeBase,
-            requiredSection: MetricSection::Coverage,
+        // 2. Commit 2 on main (82% coverage) pushed to origin
+        $commit2Sha = $this->git->commitSnapshot(
+            $storage,
+            'file.txt',
+            'Second commit on main',
+            new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 82))),
+            content: "commit 2\n",
         );
-        self::assertNotNull($resolved);
-        self::assertSame($commit2Sha, $resolved->commitSha);
-        self::assertSame(1, $resolved->commitsBehindTarget);
-        self::assertNotNull($resolved->snapshot->coverage);
-        self::assertSame(82.0, $resolved->snapshot->coverage->project->percentage);
+        $this->git->runGit(['push', 'origin', 'main']);
+        $storage->pushNotes();
 
-        // Verify direct strategy pointing directly at Commit 1
-        $resolvedDirect = $storage->resolveBaseline($commit1Sha, BaselineResolutionStrategy::Direct);
-        self::assertNotNull($resolvedDirect);
-        self::assertSame($commit1Sha, $resolvedDirect->commitSha);
-        self::assertSame(0, $resolvedDirect->commitsBehindTarget);
-        self::assertNotNull($resolvedDirect->snapshot->coverage);
-        self::assertSame(80.0, $resolvedDirect->snapshot->coverage->project->percentage);
+        // 3. Commit 3 on main WITHOUT a coverage note
+        $this->git->commitFile('file.txt', "commit 3\n", 'Docs commit without coverage note');
+        $this->git->runGit(['push', 'origin', 'main']);
+
+        // 4. Branch off main for a feature PR and delete local notes ref so CompareCommand must fetch
+        $this->git->runGit(['checkout', '-b', 'feature/improve-tests']);
+        $this->git->commitFile('file.txt', "feature commit\n", 'Add feature tests');
+        $this->git->runGit(['update-ref', '-d', 'refs/notes/quality']);
 
         // 5. Compare current coverage (85%) against origin/main in markdown, console, and json formats
         $cloverCurrent = $this->git->repoDir . '/coverage-current.xml';
-        file_put_contents($cloverCurrent, $this->buildCloverXml(100, 85));
+        file_put_contents($cloverCurrent, CloverXmlBuilder::simple(
+            $this->git->repoDir,
+            100,
+            85,
+            'src/Service/DemoService.php',
+            'App\\Service\\DemoService',
+            'App\\Service',
+        ));
 
         $compareTester = TestContainerFactory::createCommandTester('compare', $storage);
         $markdownExit = $compareTester->execute([
@@ -123,6 +90,15 @@ final class RecordAndCompareCommandTest extends TestCase
         self::assertStringContainsString('### 🟢 Test Coverage: 85.00% (+3.00%)', $markdownDisplay);
         self::assertStringContainsString('Up from 82.00% vs `', $markdownDisplay);
         self::assertStringContainsString('*(1 commit behind target)*', $markdownDisplay);
+
+        $resolved = $storage->resolveBaseline(
+            'origin/main',
+            BaselineResolutionStrategy::MergeBase,
+            requiredSection: MetricSection::Coverage,
+        );
+        self::assertNotNull($resolved);
+        self::assertSame($commit2Sha, $resolved->commitSha);
+        self::assertSame(1, $resolved->commitsBehindTarget);
 
         $consoleExit = $compareTester->execute([
             '--clover' => $cloverCurrent,
@@ -151,7 +127,14 @@ final class RecordAndCompareCommandTest extends TestCase
 
         // 6. Verify --max-drop and --fail-under failures
         $cloverDropped = $this->git->repoDir . '/coverage-dropped.xml';
-        file_put_contents($cloverDropped, $this->buildCloverXml(100, 75));
+        file_put_contents($cloverDropped, CloverXmlBuilder::simple(
+            $this->git->repoDir,
+            100,
+            75,
+            'src/Service/DemoService.php',
+            'App\\Service\\DemoService',
+            'App\\Service',
+        ));
 
         $dropExit = $compareTester->execute([
             '--clover' => $cloverDropped,
@@ -174,82 +157,13 @@ final class RecordAndCompareCommandTest extends TestCase
         self::assertStringContainsString('below the required minimum threshold', $compareTester->getDisplay());
     }
 
-    public function testRecordAndCompareErrorPathsAndDryRun(): void
+    public function testCompareErrorPaths(): void
     {
-        file_put_contents($this->git->repoDir . '/file.txt', "init\n");
-        $this->git->runGit(['add', 'file.txt']);
-        $this->git->runGit(['commit', '-m', 'Init']);
-
-        $clover = $this->git->repoDir . '/coverage.xml';
-        file_put_contents($clover, $this->buildCloverXml(50, 40));
+        $this->git->commitFile('file.txt', "init\n", 'Init');
 
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
-        $recordTester = TestContainerFactory::createCommandTester('record', $storage);
-
-        // Missing collector option fails clearly
-        $noCollectorRecordExit = $recordTester->execute([
-            '--workspace' => $this->git->repoDir,
-        ]);
-        self::assertSame(Command::FAILURE, $noCollectorRecordExit);
-        self::assertStringContainsString('No metric inputs provided', $recordTester->getDisplay());
-
-        // Dry run outputs JSON without touching git notes or emitting "empty"
-        $dryExit = $recordTester->execute([
-            '--clover' => $clover,
-            '--workspace' => $this->git->repoDir,
-            '--dry-run' => true,
-        ]);
-        self::assertSame(Command::SUCCESS, $dryExit);
-        self::assertStringContainsString('"percentage": 80.0', $recordTester->getDisplay());
-        self::assertStringNotContainsString('"empty"', $recordTester->getDisplay());
-        self::assertNull($storage->readNote('HEAD'));
-
-        // Recording coverage onto a commit with an existing unknown section preserves that section
-        $this->git->runGit(['notes', '--ref=quality', 'add', '-f', '-m', '{"version":1,"duplication":{"percentage":3.5,"items":{}}}', 'HEAD']);
-        $mergeExit = $recordTester->execute([
-            '--clover' => $clover,
-            '--workspace' => $this->git->repoDir,
-            '--no-fetch' => true,
-        ]);
-        self::assertSame(Command::SUCCESS, $mergeExit);
-        $rawMergedNote = $this->git->runGit(['notes', '--ref=quality', 'show', 'HEAD']);
-        self::assertStringContainsString('"items": {}', $rawMergedNote);
-        $decodedMergedNote = json_decode($rawMergedNote, true, 512, JSON_THROW_ON_ERROR);
-        self::assertIsArray($decodedMergedNote);
-        self::assertSame(['version', 'coverage', 'duplication'], array_keys($decodedMergedNote));
-
-        // Recording onto a commit with an unsupported newer schema version fails cleanly without overwriting
-        $v2Json = '{"version":2,"complexity":{"max":9}}';
-        $this->git->runGit(['notes', '--ref=quality', 'add', '-f', '-m', $v2Json, 'HEAD']);
-        $v2RecordExit = $recordTester->execute([
-            '--clover' => $clover,
-            '--workspace' => $this->git->repoDir,
-            '--no-fetch' => true,
-        ]);
-        self::assertSame(Command::FAILURE, $v2RecordExit);
-        self::assertStringContainsString('unsupported schema version', $recordTester->getDisplay());
-        self::assertSame($v2Json, $this->git->runGit(['notes', '--ref=quality', 'show', 'HEAD']));
-        $this->git->runGit(['notes', '--ref=quality', 'remove', 'HEAD']);
-
-        // Missing clover file fails cleanly
-        $missingRecordExit = $recordTester->execute([
-            '--clover' => $this->git->repoDir . '/missing.xml',
-            '--workspace' => $this->git->repoDir,
-        ]);
-        self::assertSame(Command::FAILURE, $missingRecordExit);
-
-        // Invalid commit reference fails cleanly
-        $badCommitExit = $recordTester->execute([
-            '--clover' => $clover,
-            '--commit' => 'nonexistent-ref',
-            '--workspace' => $this->git->repoDir,
-            '--no-fetch' => true,
-        ]);
-        self::assertSame(Command::FAILURE, $badCommitExit);
-        self::assertStringContainsString('Could not resolve Git reference', $recordTester->getDisplay());
-
-        // Compare without collector option or with missing clover file fails cleanly
         $compareTester = TestContainerFactory::createCommandTester('compare', $storage);
+
         $noCollectorCompareExit = $compareTester->execute([
             '--workspace' => $this->git->repoDir,
         ]);
@@ -263,26 +177,14 @@ final class RecordAndCompareCommandTest extends TestCase
         self::assertSame(Command::FAILURE, $missingCompareExit);
     }
 
-    public function testCommandsAbortWhenFetchNotesFails(): void
+    public function testAbortsWhenFetchNotesFails(): void
     {
-        file_put_contents($this->git->repoDir . '/app.txt', "init\n");
-        $this->git->runGit(['add', 'app.txt']);
-        $this->git->runGit(['commit', '-m', 'Init']);
+        $this->git->commitFile('app.txt', "init\n", 'Init');
 
         $clover = $this->git->repoDir . '/coverage.xml';
-        file_put_contents($clover, $this->buildCloverXml(10, 8));
+        file_put_contents($clover, CloverXmlBuilder::simple($this->git->repoDir, 10, 8));
 
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
-
-        $recordTester = TestContainerFactory::createCommandTester('record', $storage);
-        $recordExit = $recordTester->execute([
-            '--clover' => $clover,
-            '--workspace' => $this->git->repoDir,
-            '--remote' => 'nonexistent-remote',
-        ]);
-        self::assertSame(Command::FAILURE, $recordExit);
-        self::assertStringContainsString('Failed to synchronize quality notes from remote "nonexistent-remote".', $recordTester->getDisplay());
-
         $compareTester = TestContainerFactory::createCommandTester('compare', $storage);
         $compareExit = $compareTester->execute([
             '--clover' => $clover,
@@ -291,39 +193,27 @@ final class RecordAndCompareCommandTest extends TestCase
         ]);
         self::assertSame(Command::FAILURE, $compareExit);
         self::assertStringContainsString('Failed to synchronize quality notes from remote "nonexistent-remote".', $compareTester->getDisplay());
-
-        $historyTester = TestContainerFactory::createCommandTester('history', $storage);
-        $historyExit = $historyTester->execute([
-            '--remote' => 'nonexistent-remote',
-        ]);
-        self::assertSame(Command::FAILURE, $historyExit);
-        self::assertStringContainsString('Failed to synchronize quality notes from remote "nonexistent-remote".', $historyTester->getDisplay());
     }
 
-    public function testCompareSkipsUnsupportedFutureVersionAndOverwritesLegacyFlatNotesOnRecord(): void
+    public function testCompareSkipsUnsupportedFutureVersionAndIgnoresLegacyFlatNotes(): void
     {
-        file_put_contents($this->git->repoDir . '/app.txt', "v1\n");
-        $this->git->runGit(['add', 'app.txt']);
-        $this->git->runGit(['commit', '-m', 'Commit 1 v1 coverage']);
-        $commit1Sha = $this->git->runGit(['rev-parse', 'HEAD']);
-
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
-        $storage->recordNote(
+        $this->git->commitSnapshot(
+            $storage,
+            'app.txt',
+            'Commit 1 v1 coverage',
             new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 80))),
-            $commit1Sha,
+            content: "v1\n",
         );
 
-        file_put_contents($this->git->repoDir . '/app.txt', "v2\n");
-        $this->git->runGit(['add', 'app.txt']);
-        $this->git->runGit(['commit', '-m', 'Commit 2 v2 note']);
-        $commit2Sha = $this->git->runGit(['rev-parse', 'HEAD']);
+        $commit2Sha = $this->git->commitFile('app.txt', "v2\n", 'Commit 2 v2 note');
         $this->git->runGit(['notes', '--ref=quality', 'add', '-f', '-m', '{"version":2,"coverage":{"project":{"statements":100,"covered":95,"percentage":95.0}}}', $commit2Sha]);
         $this->git->runGit(['push', '-u', 'origin', 'main']);
 
         // Compare against origin/main skips Commit 2's v2 note and falls back to Commit 1 (80%)
         $this->git->runGit(['checkout', '-b', 'feature/after-v2']);
         $cloverCurrent = $this->git->repoDir . '/coverage-current.xml';
-        file_put_contents($cloverCurrent, $this->buildCloverXml(100, 85));
+        file_put_contents($cloverCurrent, CloverXmlBuilder::simple($this->git->repoDir, 100, 85));
 
         $compareTester = TestContainerFactory::createCommandTester('compare', $storage);
         $compareExit = $compareTester->execute([
@@ -336,12 +226,9 @@ final class RecordAndCompareCommandTest extends TestCase
         self::assertSame(Command::SUCCESS, $compareExit);
         self::assertStringContainsString('Test Coverage: 80.00% ➔ 85.00%', $compareTester->getDisplay());
 
-        // Legacy flat note on HEAD is ignored as baseline and overwritten by RecordCommand
+        // Legacy flat note is ignored as baseline
         $this->git->runGit(['checkout', '--orphan', 'legacy-only']);
-        file_put_contents($this->git->repoDir . '/app.txt', "legacy\n");
-        $this->git->runGit(['add', 'app.txt']);
-        $this->git->runGit(['commit', '-m', 'Commit 3 legacy note']);
-        $commit3Sha = $this->git->runGit(['rev-parse', 'HEAD']);
+        $commit3Sha = $this->git->commitFile('app.txt', "legacy\n", 'Commit 3 legacy note');
         $legacyJson = '{"project":{"statements":100,"covered":80,"percentage":80.0},"items":{},"version":1}';
         $this->git->runGit(['notes', '--ref=quality', 'add', '-f', '-m', $legacyJson, $commit3Sha]);
 
@@ -354,23 +241,11 @@ final class RecordAndCompareCommandTest extends TestCase
         ]);
         self::assertSame(Command::SUCCESS, $noBaselineExit);
         self::assertStringContainsString('no baseline note found', $compareTester->getDisplay());
-
-        $recordTester = TestContainerFactory::createCommandTester('record', $storage);
-        $recordExit = $recordTester->execute([
-            '--clover' => $cloverCurrent,
-            '--workspace' => $this->git->repoDir,
-            '--no-fetch' => true,
-        ]);
-        self::assertSame(Command::SUCCESS, $recordExit);
-        $recorded = TestContainerFactory::createStorage($this->git->repoDir)->readNote($commit3Sha);
-        self::assertNotNull($recorded?->coverage);
-        self::assertSame(85.0, $recorded->coverage->project->percentage);
     }
 
-    public function testRecordCompareAndQualityGatesWithSourceAnalysisAndCrap(): void
+    public function testCompareAndQualityGatesWithSourceAnalysisAndCrap(): void
     {
-        mkdir($this->git->repoDir . '/src', 0777, true);
-        file_put_contents($this->git->repoDir . '/src/Worker.php', <<<'PHP'
+        $this->git->commitFile('src/Worker.php', <<<'PHP'
         <?php
 
         namespace App;
@@ -382,28 +257,23 @@ final class RecordAndCompareCommandTest extends TestCase
                 return $value + 1;
             }
         }
-        PHP);
-        $this->git->runGit(['add', 'src/Worker.php']);
-        $this->git->runGit(['commit', '-m', 'Baseline Worker']);
+        PHP, 'Baseline Worker');
         $this->git->runGit(['push', '-u', 'origin', 'main']);
 
         $cloverBase = $this->git->repoDir . '/clover-base.xml';
-        file_put_contents($cloverBase, $this->buildCloverXmlWithCrap(100, 80, 12.0));
+        file_put_contents($cloverBase, CloverXmlBuilder::withCrap($this->git->repoDir, 100, 80, 12.0));
 
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
-        $recordTester = TestContainerFactory::createCommandTester('record', $storage);
-        $baseRecordExit = $recordTester->execute([
+        self::assertSame(Command::SUCCESS, TestContainerFactory::createCommandTester('record', $storage)->execute([
             '--clover' => $cloverBase,
             '--source' => ['src'],
             '--workspace' => $this->git->repoDir,
             '--push' => true,
-        ]);
-        self::assertSame(Command::SUCCESS, $baseRecordExit);
-        self::assertStringContainsString('cognitive max 0', $recordTester->getDisplay());
+        ]));
 
         // Feature branch degrades complexity, type coverage, and CRAP
         $this->git->runGit(['checkout', '-b', 'feature/regress']);
-        file_put_contents($this->git->repoDir . '/src/Worker.php', <<<'PHP'
+        $this->git->commitFile('src/Worker.php', <<<'PHP'
         <?php
 
         namespace App;
@@ -423,12 +293,10 @@ final class RecordAndCompareCommandTest extends TestCase
                 return 0;
             }
         }
-        PHP);
-        $this->git->runGit(['add', 'src/Worker.php']);
-        $this->git->runGit(['commit', '-m', 'Regress Worker']);
+        PHP, 'Regress Worker');
 
         $cloverCurr = $this->git->repoDir . '/clover-curr.xml';
-        file_put_contents($cloverCurr, $this->buildCloverXmlWithCrap(100, 82, 42.0));
+        file_put_contents($cloverCurr, CloverXmlBuilder::withCrap($this->git->repoDir, 100, 82, 42.0));
 
         $compareTester = TestContainerFactory::createCommandTester('compare', $storage);
         $mdExit = $compareTester->execute([
@@ -479,19 +347,6 @@ final class RecordAndCompareCommandTest extends TestCase
         self::assertSame(Command::FAILURE, $astGateWithoutSourceExit);
         self::assertStringContainsString('require --source', $compareTester->getDisplay());
 
-        // Source-only record works without --clover
-        $sourceOnlyExit = $recordTester->execute([
-            '--source' => ['src'],
-            '--workspace' => $this->git->repoDir,
-            '--no-fetch' => true,
-        ]);
-        self::assertSame(Command::SUCCESS, $sourceOnlyExit);
-        $featNote = TestContainerFactory::createStorage($this->git->repoDir)->readNote('HEAD');
-        self::assertNotNull($featNote);
-        self::assertNull($featNote->coverage);
-        self::assertNotNull($featNote->complexity);
-        self::assertNotNull($featNote->types);
-
         // Check all quality gates
         $gates = [
             ['--max-cognitive-complexity' => '5', 'expected' => 'Max cognitive complexity (6) exceeds'],
@@ -523,22 +378,16 @@ final class RecordAndCompareCommandTest extends TestCase
 
     public function testCompareNewFileCoverageThresholdHighlightsAndValidates(): void
     {
-        mkdir($this->git->repoDir . '/src/Service', 0777, true);
-        file_put_contents($this->git->repoDir . '/src/Service/DemoService.php', "<?php\n");
-        $this->git->runGit(['add', 'src/Service/DemoService.php']);
-        $this->git->runGit(['commit', '-m', 'Baseline']);
-        $this->git->runGit(['push', '-u', 'origin', 'main']);
-
-        $cloverBase = $this->git->repoDir . '/clover-base.xml';
-        file_put_contents($cloverBase, $this->buildCloverXml(100, 80));
-
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
-        $recordTester = TestContainerFactory::createCommandTester('record', $storage);
-        self::assertSame(Command::SUCCESS, $recordTester->execute([
-            '--clover' => $cloverBase,
-            '--workspace' => $this->git->repoDir,
-            '--push' => true,
-        ]));
+        $this->git->commitSnapshot(
+            $storage,
+            'src/Service/DemoService.php',
+            'Baseline',
+            new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 80))),
+            content: "<?php\n",
+        );
+        $this->git->runGit(['push', '-u', 'origin', 'main']);
+        $storage->pushNotes();
 
         $this->git->runGit(['checkout', '-b', 'feature/new-low-file']);
 
@@ -613,9 +462,7 @@ final class RecordAndCompareCommandTest extends TestCase
 
     public function testCompareExportsGitLabCodeQualityReportEvenWhenGateFails(): void
     {
-        mkdir($this->git->repoDir . '/src', 0777, true);
-        $sourceFile = $this->git->repoDir . '/src/Worker.php';
-        file_put_contents($sourceFile, <<<'PHP'
+        $this->git->commitFile('src/Worker.php', <<<'PHP'
 <?php
 declare(strict_types=1);
 namespace App;
@@ -633,13 +480,12 @@ final class Worker {
         return $a + $b + $c + $d;
     }
 }
-PHP);
-        $this->git->runGit(['add', 'src/Worker.php']);
-        $this->git->runGit(['commit', '-m', 'Add Worker']);
+PHP, 'Add Worker');
         $this->git->runGit(['push', '-u', 'origin', 'main']);
 
+        $sourceFile = $this->git->repoDir . '/src/Worker.php';
         $baseClover = $this->git->repoDir . '/base-clover.xml';
-        file_put_contents($baseClover, $this->buildCloverXmlWithCrap(20, 18, 5.0));
+        file_put_contents($baseClover, CloverXmlBuilder::withCrap($this->git->repoDir, 20, 18, 5.0));
 
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
         self::assertSame(Command::SUCCESS, TestContainerFactory::createCommandTester('record', $storage)->execute([
@@ -652,7 +498,7 @@ PHP);
         // Feature branch drops coverage and introduces CRAP hotspot > 30
         $this->git->runGit(['checkout', '-b', 'feat/crap-drop']);
         $headClover = $this->git->repoDir . '/head-clover.xml';
-        file_put_contents($headClover, $this->buildCloverXmlWithCrap(20, 10, 42.5));
+        file_put_contents($headClover, CloverXmlBuilder::withCrap($this->git->repoDir, 20, 10, 42.5));
 
         $reportPath = $this->git->rootDir . '/gl/gl-code-quality-report.json';
         $sarifPath = $this->git->rootDir . '/sarif/quality-notes.sarif';
@@ -707,9 +553,7 @@ PHP);
 
     public function testCompareSkipsOutOfWorkspaceFilesInGitLabCodeQualityReport(): void
     {
-        file_put_contents($this->git->repoDir . '/README.md', "# Demo\n");
-        $this->git->runGit(['add', 'README.md']);
-        $this->git->runGit(['commit', '-m', 'Initial commit']);
+        $this->git->commitFile('README.md', "# Demo\n", 'Initial commit');
         $this->git->runGit(['push', '-u', 'origin', 'main']);
 
         $outsideDir = $this->git->rootDir . '/outside';
@@ -782,18 +626,14 @@ PHP);
         self::assertStringContainsString('Warning: Skipped 1 SARIF finding(s) with non-repository-relative paths', $compareTester->getErrorOutput());
     }
 
-    public function testRecordAndCompareUseProjectConfigWithCliPrecedence(): void
+    public function testCompareUsesProjectConfigWithCliPrecedence(): void
     {
-        mkdir($this->git->repoDir . '/src', 0777, true);
-        $sourceFile = $this->git->repoDir . '/src/DemoService.php';
-        file_put_contents($sourceFile, "<?php\nnamespace App\\Service;\nfinal class DemoService {}\n");
-        $this->git->runGit(['add', 'src/DemoService.php']);
-        $this->git->runGit(['commit', '-m', 'Add DemoService']);
+        $this->git->commitFile('src/DemoService.php', "<?php\nnamespace App\\Service;\nfinal class DemoService {}\n", 'Add DemoService');
         $this->git->runGit(['push', '-u', 'origin', 'main']);
 
         $baseClover = $this->git->repoDir . '/build/base.xml';
         mkdir($this->git->repoDir . '/build', 0777, true);
-        file_put_contents($baseClover, $this->buildCloverXml(20, 18));
+        file_put_contents($baseClover, CloverXmlBuilder::simple($this->git->repoDir, 20, 18));
 
         file_put_contents($this->git->repoDir . '/quality-notes.json', json_encode([
             'clover' => 'build/base.xml',
@@ -809,18 +649,16 @@ PHP);
         ], JSON_THROW_ON_ERROR));
 
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
-        $recordTester = TestContainerFactory::createCommandTester('record', $storage);
-        self::assertSame(Command::SUCCESS, $recordTester->execute([
+        self::assertSame(Command::SUCCESS, TestContainerFactory::createCommandTester('record', $storage)->execute([
             '--workspace' => $this->git->repoDir,
             '--no-fetch' => true,
         ]));
-        self::assertNotNull($storage->readNote('HEAD', 'team-quality'));
 
         $this->git->runGit(['checkout', '-b', 'feat/config-test']);
         $headClover = $this->git->repoDir . '/build/head.xml';
-        file_put_contents($headClover, $this->buildCloverXml(20, 10));
+        file_put_contents($headClover, CloverXmlBuilder::simple($this->git->repoDir, 20, 10));
 
-        // Discovered quality-notes.json enforces max-drop=0 and writes gitlab-codequality
+        // Discovered quality-notes.json enforces max-drop=0 and writes gitlab-codequality + sarif
         $compareTester = TestContainerFactory::createCommandTester('compare', $storage);
         $failExit = $compareTester->execute([
             '--clover' => $headClover,
@@ -853,37 +691,35 @@ PHP);
 
     public function testDiscoversRepoRootConfigFromSubdirectoryAndResolvesSubdirectoryConfigSources(): void
     {
-        mkdir($this->git->repoDir . '/src', 0777, true);
         mkdir($this->git->repoDir . '/build', 0777, true);
         mkdir($this->git->repoDir . '/config', 0777, true);
 
-        file_put_contents($this->git->repoDir . '/src/DemoService.php', "<?php\nnamespace App\\Service;\nfinal class DemoService {}\n");
-        $this->git->runGit(['add', 'src/DemoService.php']);
-        $this->git->runGit(['commit', '-m', 'Add DemoService']);
+        $storage = TestContainerFactory::createStorage($this->git->repoDir);
+        $this->git->commitSnapshot(
+            $storage,
+            'src/DemoService.php',
+            'Add DemoService',
+            new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(20, 18))),
+            content: "<?php\nnamespace App\\Service;\nfinal class DemoService {}\n",
+        );
         $this->git->runGit(['push', '-u', 'origin', 'main']);
+        $storage->pushNotes();
 
-        file_put_contents($this->git->repoDir . '/build/base.xml', $this->buildCloverXml(20, 18));
+        file_put_contents($this->git->repoDir . '/build/base.xml', CloverXmlBuilder::simple($this->git->repoDir, 20, 18));
         file_put_contents($this->git->repoDir . '/quality-notes.json', json_encode([
             'clover' => 'build/base.xml',
             'source' => ['src'],
             'baseBranch' => 'main',
         ], JSON_THROW_ON_ERROR));
 
-        $storage = TestContainerFactory::createStorage($this->git->repoDir);
         $originalCwd = getcwd();
         self::assertIsString($originalCwd);
 
         try {
-            // Running from a subdirectory without --workspace still discovers repo-root quality-notes.json
-            chdir($this->git->repoDir . '/src');
-            self::assertSame(Command::SUCCESS, TestContainerFactory::createCommandTester('record', $storage)->execute([
-                '--no-fetch' => true,
-            ]));
-            self::assertNotNull($storage->readNote('HEAD'));
-
             $this->git->runGit(['checkout', '-b', 'feat/subdir-config']);
-            file_put_contents($this->git->repoDir . '/build/head.xml', $this->buildCloverXml(20, 16));
+            file_put_contents($this->git->repoDir . '/build/head.xml', CloverXmlBuilder::simple($this->git->repoDir, 20, 16));
 
+            chdir($this->git->repoDir . '/src');
             $compareTester = TestContainerFactory::createCommandTester('compare', $storage);
             $subdirDefaultExit = $compareTester->execute([
                 '--no-fetch' => true,
@@ -912,12 +748,9 @@ PHP);
         }
     }
 
-    public function testRecordAndCompareStripForeignCloverRootForGitLabCodeQuality(): void
+    public function testCompareStripsForeignCloverRootForGitLabCodeQuality(): void
     {
-        mkdir($this->git->repoDir . '/src', 0777, true);
-        file_put_contents($this->git->repoDir . '/src/helpers.php', "<?php\nfunction helper(): int { return 1; }\n");
-        $this->git->runGit(['add', 'src/helpers.php']);
-        $this->git->runGit(['commit', '-m', 'Add helpers']);
+        $this->git->commitFile('src/helpers.php', "<?php\nfunction helper(): int { return 1; }\n", 'Add helpers');
         $this->git->runGit(['push', '-u', 'origin', 'main']);
 
         $baseClover = $this->git->rootDir . '/foreign-base.xml';
@@ -942,9 +775,6 @@ PHP);
             '--clover-root' => '/app',
             '--push' => true,
         ]));
-        $recorded = $storage->readNote('HEAD');
-        self::assertNotNull($recorded?->coverage);
-        self::assertArrayHasKey('src/helpers.php', $recorded->coverage->items);
 
         $this->git->runGit(['checkout', '-b', 'feat/foreign-clover']);
         $headClover = $this->git->rootDir . '/foreign-head.xml';
@@ -988,8 +818,7 @@ PHP);
 
     public function testCompareEnforcesMaxMixedTypesAndMaxMixedTypesIncreaseGates(): void
     {
-        mkdir($this->git->repoDir . '/src', 0777, true);
-        file_put_contents($this->git->repoDir . '/src/Sample.php', <<<'PHP'
+        $this->git->commitFile('src/Sample.php', <<<'PHP'
         <?php
 
         namespace App;
@@ -1001,21 +830,18 @@ PHP);
                 return $a !== null ? 1 : 0;
             }
         }
-        PHP);
-        $this->git->runGit(['add', 'src/Sample.php']);
-        $this->git->runGit(['commit', '-m', 'Base with 1 mixed']);
+        PHP, 'Base with 1 mixed');
         $this->git->runGit(['push', '-u', 'origin', 'main']);
 
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
-        $recordTester = TestContainerFactory::createCommandTester('record', $storage);
-        self::assertSame(Command::SUCCESS, $recordTester->execute([
+        self::assertSame(Command::SUCCESS, TestContainerFactory::createCommandTester('record', $storage)->execute([
             '--source' => ['src'],
             '--workspace' => $this->git->repoDir,
             '--push' => true,
         ]));
 
         $this->git->runGit(['checkout', '-b', 'feature/add-mixed']);
-        file_put_contents($this->git->repoDir . '/src/Sample.php', <<<'PHP'
+        $this->git->commitFile('src/Sample.php', <<<'PHP'
         <?php
 
         namespace App;
@@ -1027,9 +853,7 @@ PHP);
                 return $a ?? $b;
             }
         }
-        PHP);
-        $this->git->runGit(['add', 'src/Sample.php']);
-        $this->git->runGit(['commit', '-m', 'Add more mixed types']);
+        PHP, 'Add more mixed types');
 
         $compareTester = TestContainerFactory::createCommandTester('compare', $storage);
 
@@ -1077,7 +901,7 @@ PHP);
 
         // Fails validation without --source
         $clover = $this->git->repoDir . '/clover.xml';
-        file_put_contents($clover, $this->buildCloverXml(10, 10));
+        file_put_contents($clover, CloverXmlBuilder::simple($this->git->repoDir, 10, 10));
         self::assertSame(Command::FAILURE, $compareTester->execute([
             '--clover' => $clover,
             '--base' => 'origin/main',
@@ -1117,44 +941,7 @@ PHP);
         self::assertStringContainsString('Skipping --max-mixed-types-increase because the baseline quality note predates mixed-type tracking.', $compareTester->getDisplay());
     }
 
-    private function buildCloverXmlWithCrap(int $statements, int $covered, float $crap): string
-    {
-        return <<<XML
-        <?xml version="1.0" encoding="UTF-8"?>
-        <coverage generated="1700000000">
-          <project timestamp="1700000000">
-            <file name="{$this->git->repoDir}/src/Worker.php">
-              <class name="App\\Worker" namespace="App">
-                <metrics statements="{$statements}" coveredstatements="{$covered}"/>
-              </class>
-              <line num="7" type="method" name="run" complexity="4" crap="{$crap}" count="1"/>
-              <metrics statements="{$statements}" coveredstatements="{$covered}"/>
-            </file>
-            <metrics statements="{$statements}" coveredstatements="{$covered}"/>
-          </project>
-        </coverage>
-        XML;
-    }
-
-    private function buildCloverXml(int $statements, int $covered): string
-    {
-        return <<<XML
-        <?xml version="1.0" encoding="UTF-8"?>
-        <coverage generated="1700000000">
-          <project timestamp="1700000000">
-            <file name="{$this->git->repoDir}/src/Service/DemoService.php">
-              <class name="App\\Service\\DemoService" namespace="App\\Service">
-                <metrics statements="{$statements}" coveredstatements="{$covered}"/>
-              </class>
-              <metrics statements="{$statements}" coveredstatements="{$covered}"/>
-            </file>
-            <metrics statements="{$statements}" coveredstatements="{$covered}"/>
-          </project>
-        </coverage>
-        XML;
-    }
-
-    public function testRecordAndComparePhpStanBaselineDebtAndGates(): void
+    public function testComparePhpStanBaselineDebtAndGates(): void
     {
         mkdir($this->git->repoDir . '/src', 0777, true);
         file_put_contents($this->git->repoDir . '/src/Alpha.php', "<?php\nfinal class Alpha {}\n");
@@ -1164,40 +951,17 @@ PHP);
         file_put_contents($baseline2, "parameters:\n    ignoreErrors:\n        - { message: '#b#', count: 1, path: src/Beta.php }\n");
 
         $clover = $this->git->repoDir . '/coverage.xml';
-        file_put_contents($clover, $this->buildCloverXml(10, 8));
+        file_put_contents($clover, CloverXmlBuilder::simple($this->git->repoDir, 10, 8));
 
         $this->git->runGit(['add', '.']);
         $this->git->runGit(['commit', '-m', 'Initial commit with phpstan baseline']);
         $this->git->runGit(['push', '-u', 'origin', 'main']);
 
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
-        $recordTester = TestContainerFactory::createCommandTester('record', $storage);
-
-        // Missing baseline file fails fast
-        self::assertSame(Command::FAILURE, $recordTester->execute([
-            '--phpstan-baseline' => [$this->git->repoDir . '/missing.neon'],
-            '--workspace' => $this->git->repoDir,
-            '--no-fetch' => true,
-        ]));
-        self::assertStringContainsString('does not exist or is not readable', $recordTester->getDisplay());
-
-        // Record coverage first, then record repeatable phpstan baselines on the same commit (merges cleanly)
-        self::assertSame(Command::SUCCESS, $recordTester->execute([
-            '--clover' => $clover,
-            '--workspace' => $this->git->repoDir,
-            '--no-fetch' => true,
-        ]));
-        self::assertSame(Command::SUCCESS, $recordTester->execute([
-            '--phpstan-baseline' => [$baseline1, $baseline2],
-            '--workspace' => $this->git->repoDir,
-            '--push' => true,
-        ]));
-        self::assertStringContainsString('debt 3 (phpstan: 3)', $recordTester->getDisplay());
-
-        $merged = $storage->readNote('HEAD');
-        self::assertNotNull($merged?->coverage);
-        self::assertNotNull($merged->debt);
-        self::assertSame(3, $merged->debt->total);
+        $storage->recordNote(new QualitySnapshot(
+            coverage: new CoverageSummary(new ItemMetrics(10, 8)),
+            debt: new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 3, items: ['src/Alpha.php' => 2, 'src/Beta.php' => 1])]),
+        ));
 
         // Feature branch increases debt
         $this->git->runGit(['checkout', '-b', 'feat/more-debt']);
@@ -1213,7 +977,7 @@ PHP);
         ]));
         self::assertStringContainsString('does not exist or is not readable', $compareTester->getDisplay());
 
-        // Passing comparison (console + markdown + json)
+        // Passing comparison (console + markdown)
         self::assertSame(Command::SUCCESS, $compareTester->execute([
             '--phpstan-baseline' => [$baseline1, $baseline2],
             '--workspace' => $this->git->repoDir,
@@ -1243,12 +1007,8 @@ PHP);
         // Base note without debt emits visible warning when --max-debt-increase is configured
         $this->git->runGit(['checkout', '-b', 'feat/no-debt-base', 'main']);
         $this->git->runGit(['notes', '--ref=quality', 'remove', 'main']);
-        self::assertSame(Command::SUCCESS, $recordTester->execute([
-            '--clover' => $clover,
-            '--commit' => 'main',
-            '--workspace' => $this->git->repoDir,
-            '--no-fetch' => true,
-        ]));
+        $storage->recordNote(new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(10, 8))), 'main');
+
         self::assertSame(Command::SUCCESS, $compareTester->execute([
             '--phpstan-baseline' => [$baseline1],
             '--workspace' => $this->git->repoDir,
@@ -1258,7 +1018,7 @@ PHP);
         self::assertStringContainsString('Skipping --max-debt-increase because no comparable baseline debt note was found.', $compareTester->getDisplay());
     }
 
-    public function testRecordAndComparePsalmBaselineAndMultiToolMerging(): void
+    public function testComparePsalmBaselineAndMultiToolMerging(): void
     {
         mkdir($this->git->repoDir . '/src', 0777, true);
         file_put_contents($this->git->repoDir . '/src/Alpha.php', "<?php\nfinal class Alpha {}\n");
@@ -1275,17 +1035,6 @@ PHP);
 
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
         $recordTester = TestContainerFactory::createCommandTester('record', $storage);
-        $compareTester = TestContainerFactory::createCommandTester('compare', $storage);
-
-        // Missing Psalm baseline fails fast
-        self::assertSame(Command::FAILURE, $recordTester->execute([
-            '--psalm-baseline' => [$this->git->repoDir . '/missing-psalm.xml'],
-            '--workspace' => $this->git->repoDir,
-            '--no-fetch' => true,
-        ]));
-        self::assertStringContainsString('does not exist or is not readable', $recordTester->getDisplay());
-
-        // Separate record runs on the same commit merge phpstan + psalm
         self::assertSame(Command::SUCCESS, $recordTester->execute([
             '--phpstan-baseline' => [$phpstanBaseline],
             '--workspace' => $this->git->repoDir,
@@ -1297,15 +1046,10 @@ PHP);
             '--no-fetch' => true,
         ]));
 
-        $mainNote = $storage->readNote('HEAD');
-        self::assertNotNull($mainNote?->debt);
-        self::assertSame(6, $mainNote->debt->total);
-        self::assertSame(['phpstan', 'psalm'], array_keys($mainNote->debt->tools));
-
         $this->git->runGit(['checkout', '-b', 'feat/psalm-debt']);
         file_put_contents($psalmBaseline, "<files><file src=\"src/Alpha.php\"><MixedAssignment><code>\$a</code><code>\$b</code><code>\$c</code></MixedAssignment></file></files>\n");
 
-        // Repeatable --psalm-baseline + --phpstan-baseline in one compare call
+        $compareTester = TestContainerFactory::createCommandTester('compare', $storage);
         self::assertSame(Command::SUCCESS, $compareTester->execute([
             '--phpstan-baseline' => [$phpstanBaseline],
             '--psalm-baseline' => [$psalmBaseline, $psalmExtra],
@@ -1328,7 +1072,7 @@ PHP);
         self::assertStringContainsString('Baseline debt increased by 2', $compareTester->getDisplay());
     }
 
-    public function testRecordAndCompareDeptracBaselineAndMultiToolMerging(): void
+    public function testCompareDeptracBaselineAndMultiToolMerging(): void
     {
         mkdir($this->git->repoDir . '/src', 0777, true);
         file_put_contents($this->git->repoDir . '/src/Alpha.php', "<?php\nnamespace App;\nfinal class Alpha {}\n");
@@ -1343,17 +1087,6 @@ PHP);
 
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
         $recordTester = TestContainerFactory::createCommandTester('record', $storage);
-        $compareTester = TestContainerFactory::createCommandTester('compare', $storage);
-
-        // Missing Deptrac baseline fails fast
-        self::assertSame(Command::FAILURE, $recordTester->execute([
-            '--deptrac-baseline' => [$this->git->repoDir . '/missing-deptrac.yaml'],
-            '--workspace' => $this->git->repoDir,
-            '--no-fetch' => true,
-        ]));
-        self::assertStringContainsString('does not exist or is not readable', $recordTester->getDisplay());
-
-        // Merge PHPStan + Deptrac on the same commit
         self::assertSame(Command::SUCCESS, $recordTester->execute([
             '--phpstan-baseline' => [$phpstanBaseline],
             '--workspace' => $this->git->repoDir,
@@ -1365,14 +1098,10 @@ PHP);
             '--no-fetch' => true,
         ]));
 
-        $mainNote = $storage->readNote('HEAD');
-        self::assertNotNull($mainNote?->debt);
-        self::assertSame(3, $mainNote->debt->total);
-        self::assertSame(['deptrac', 'phpstan'], array_keys($mainNote->debt->tools));
-
         $this->git->runGit(['checkout', '-b', 'feat/deptrac-debt']);
         file_put_contents($deptracBaseline, "deptrac:\n  skip_violations:\n    App\\Alpha:\n      - App\\Beta\n      - App\\Gamma\n");
 
+        $compareTester = TestContainerFactory::createCommandTester('compare', $storage);
         self::assertSame(Command::SUCCESS, $compareTester->execute([
             '--phpstan-baseline' => [$phpstanBaseline],
             '--deptrac-baseline' => [$deptracBaseline],

@@ -40,16 +40,16 @@ final class HistoryCommandTest extends TestCase
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
 
         // Commit 1: 80%
-        $this->commitFile('step1.txt', 'First commit', $storage, new CoverageSummary(new ItemMetrics(100, 80)));
+        $this->git->commitSnapshot($storage, 'step1.txt', 'First commit', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 80))));
         // Commit 2: 80% (0.00% delta)
-        $this->commitFile('step2.txt', 'Unchanged coverage commit', $storage, new CoverageSummary(new ItemMetrics(100, 80)));
+        $this->git->commitSnapshot($storage, 'step2.txt', 'Unchanged coverage commit', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 80))));
         // Commit 3: 75% (negative delta)
-        $this->commitFile('step3.txt', 'Dropped coverage commit', $storage, new CoverageSummary(new ItemMetrics(100, 75)));
+        $this->git->commitSnapshot($storage, 'step3.txt', 'Dropped coverage commit', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 75))));
         // Commit 4: note without a coverage section (renders N/A and is skipped in delta walk-back)
-        $this->commitFile('step4.txt', 'Docs commit without coverage section', $storage, null);
+        $this->git->commitFile('step4.txt', "Docs commit without coverage section\n", 'Docs commit without coverage section');
         $this->git->runGit(['notes', '--ref=quality', 'add', '-f', '-m', '{"version":1,"future_metric":{"score":99}}', 'HEAD']);
         // Commit 5: 85% (positive delta vs commit 3)
-        $this->commitFile('step5.txt', 'Improved coverage commit', $storage, new CoverageSummary(new ItemMetrics(100, 85)));
+        $this->git->commitSnapshot($storage, 'step5.txt', 'Improved coverage commit', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 85))));
 
         $tester = TestContainerFactory::createCommandTester('history', $storage);
         $exitCode = $tester->execute([
@@ -93,28 +93,42 @@ final class HistoryCommandTest extends TestCase
         self::assertStringContainsString('Failed to read git log', $tester->getDisplay());
     }
 
+    public function testAbortsWhenFetchNotesFails(): void
+    {
+        $this->git->commitFile('app.txt', "init\n", 'Init');
+
+        $storage = TestContainerFactory::createStorage($this->git->repoDir);
+        $historyTester = TestContainerFactory::createCommandTester('history', $storage);
+        $historyExit = $historyTester->execute([
+            '--remote' => 'nonexistent-remote',
+        ]);
+
+        self::assertSame(Command::FAILURE, $historyExit);
+        self::assertStringContainsString('Failed to synchronize quality notes from remote "nonexistent-remote".', $historyTester->getDisplay());
+    }
+
     public function testDisplaysCommitRangeWithBaselineDeltaAndNoDefaultLimit(): void
     {
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
 
-        $this->commitFile('c01.txt', 'Base commit 70', $storage, new CoverageSummary(new ItemMetrics(100, 70)));
+        $this->git->commitSnapshot($storage, 'c01.txt', 'Base commit 70', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 70))));
         $this->git->runGit(['tag', '-a', 'v0.1.0', '-m', 'Release v0.1.0']);
 
-        $this->commitFile('c02.txt', 'Range commit 02 no note', $storage, null);
-        $this->commitFile('c03.txt', 'Range commit 03', $storage, new CoverageSummary(new ItemMetrics(100, 75)));
+        $this->git->commitFile('c02.txt', "Range commit 02 no note\n", 'Range commit 02 no note');
+        $this->git->commitSnapshot($storage, 'c03.txt', 'Range commit 03', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 75))));
 
         for ($i = 4; $i <= 11; ++$i) {
             $covered = 75 + (($i - 3) * 2);
-            $this->commitFile(
+            $this->git->commitSnapshot(
+                $storage,
                 sprintf('c%02d.txt', $i),
                 sprintf('Range commit %02d', $i),
-                $storage,
-                new CoverageSummary(new ItemMetrics(100, $covered)),
+                new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, $covered))),
             );
         }
 
         // C12: 95% (+4.00% over C11's 91%)
-        $this->commitFile('c12.txt', 'Range commit 12', $storage, new CoverageSummary(new ItemMetrics(100, 95)));
+        $this->git->commitSnapshot($storage, 'c12.txt', 'Range commit 12', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 95))));
         $this->git->runGit(['tag', '-a', 'v0.2.0', '-m', 'Release v0.2.0']);
 
         $tester = TestContainerFactory::createCommandTester('history', $storage);
@@ -149,10 +163,10 @@ final class HistoryCommandTest extends TestCase
 
         // Multi-commit branch range main..feature distinguishes direct first-parent (97%) from merge-base (95%) and main tip (90%)
         $this->git->runGit(['checkout', '-b', 'feature']);
-        $this->commitFile('feature1.txt', 'Feature commit 1', $storage, new CoverageSummary(new ItemMetrics(100, 97)));
-        $this->commitFile('feature2.txt', 'Feature commit 2', $storage, new CoverageSummary(new ItemMetrics(100, 99)));
+        $this->git->commitSnapshot($storage, 'feature1.txt', 'Feature commit 1', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 97))));
+        $this->git->commitSnapshot($storage, 'feature2.txt', 'Feature commit 2', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 99))));
         $this->git->runGit(['checkout', 'main']);
-        $this->commitFile('main-advance.txt', 'Main branch advance', $storage, new CoverageSummary(new ItemMetrics(100, 90)));
+        $this->git->commitSnapshot($storage, 'main-advance.txt', 'Main branch advance', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 90))));
 
         $branchRangeExit = $tester->execute([
             'range' => 'main..feature',
@@ -183,15 +197,15 @@ final class HistoryCommandTest extends TestCase
     {
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
 
-        $this->commitFile('base.txt', 'Base commit', $storage, new CoverageSummary(new ItemMetrics(100, 50)), '2026-01-01T00:00:00Z');
+        $this->git->commitSnapshot($storage, 'base.txt', 'Base commit', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 50))), date: '2026-01-01T00:00:00Z');
 
         $this->git->runGit(['checkout', '-b', 'feature']);
-        $this->commitFile('f0.txt', 'Feature f0 skipped', $storage, null, '2026-01-02T00:00:00Z');
-        $this->commitFile('f1.txt', 'Feature f1', $storage, new CoverageSummary(new ItemMetrics(100, 60)), '2026-01-03T00:00:00Z');
+        $this->git->commitFile('f0.txt', "Feature f0 skipped\n", 'Feature f0 skipped', '2026-01-02T00:00:00Z');
+        $this->git->commitSnapshot($storage, 'f1.txt', 'Feature f1', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 60))), date: '2026-01-03T00:00:00Z');
 
         $this->git->runGit(['checkout', 'main']);
-        $this->commitFile('m1.txt', 'Main m1', $storage, new CoverageSummary(new ItemMetrics(100, 70)), '2026-01-04T00:00:00Z');
-        $this->commitFile('m2.txt', 'Main m2', $storage, new CoverageSummary(new ItemMetrics(100, 78)), '2026-01-05T00:00:00Z');
+        $this->git->commitSnapshot($storage, 'm1.txt', 'Main m1', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 70))), date: '2026-01-04T00:00:00Z');
+        $this->git->commitSnapshot($storage, 'm2.txt', 'Main m2', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 78))), date: '2026-01-05T00:00:00Z');
 
         $tester = TestContainerFactory::createCommandTester('history', $storage);
         $exitCode = $tester->execute([
@@ -213,18 +227,18 @@ final class HistoryCommandTest extends TestCase
     {
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
 
-        $this->commitFile('base.txt', 'Base commit', $storage, new CoverageSummary(new ItemMetrics(100, 50)), '2026-01-01T00:00:00Z');
-        $this->commitFile('c1.txt', 'Main c1', $storage, new CoverageSummary(new ItemMetrics(100, 55)), '2026-01-02T00:00:00Z');
+        $this->git->commitSnapshot($storage, 'base.txt', 'Base commit', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 50))), date: '2026-01-01T00:00:00Z');
+        $this->git->commitSnapshot($storage, 'c1.txt', 'Main c1', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 55))), date: '2026-01-02T00:00:00Z');
 
         $this->git->runGit(['checkout', '-b', 'side', 'HEAD~1']);
-        $this->commitFile('s1.txt', 'Side s1', $storage, new CoverageSummary(new ItemMetrics(100, 90)), '2026-01-03T00:00:00Z');
+        $this->git->commitSnapshot($storage, 's1.txt', 'Side s1', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 90))), date: '2026-01-03T00:00:00Z');
 
         $this->git->runGit(['checkout', 'main']);
         $this->git->runGit(
             ['merge', '--no-ff', 'side', '-m', 'Merge side'],
             env: ['GIT_AUTHOR_DATE' => '2026-01-04T00:00:00Z', 'GIT_COMMITTER_DATE' => '2026-01-04T00:00:00Z'],
         );
-        $this->commitFile('x.txt', 'After merge X', $storage, new CoverageSummary(new ItemMetrics(100, 80)), '2026-01-05T00:00:00Z');
+        $this->git->commitSnapshot($storage, 'x.txt', 'After merge X', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 80))), date: '2026-01-05T00:00:00Z');
 
         $tester = TestContainerFactory::createCommandTester('history', $storage);
 
@@ -256,18 +270,18 @@ final class HistoryCommandTest extends TestCase
     {
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
 
-        $this->commitFile('root.txt', 'Root base', $storage, new CoverageSummary(new ItemMetrics(100, 50)));
+        $this->git->commitSnapshot($storage, 'root.txt', 'Root base', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 50))));
 
         for ($i = 1; $i <= GitNotesStorage::DEFAULT_MAX_WALK_BACK; ++$i) {
             $this->git->runGit(['commit', '--allow-empty', '-m', sprintf('Gap %02d', $i)]);
         }
 
         $this->git->runGit(['checkout', '-b', 'within-cutoff']);
-        $this->commitFile('within.txt', 'Within cutoff', $storage, new CoverageSummary(new ItemMetrics(100, 80)));
+        $this->git->commitSnapshot($storage, 'within.txt', 'Within cutoff', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 80))));
 
         $this->git->runGit(['checkout', 'main']);
         $this->git->runGit(['commit', '--allow-empty', '-m', 'Gap 51']);
-        $this->commitFile('beyond.txt', 'Beyond cutoff', $storage, new CoverageSummary(new ItemMetrics(100, 80)));
+        $this->git->commitSnapshot($storage, 'beyond.txt', 'Beyond cutoff', new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 80))));
 
         $tester = TestContainerFactory::createCommandTester('history', $storage);
 
@@ -293,11 +307,11 @@ final class HistoryCommandTest extends TestCase
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
 
         for ($i = 1; $i <= 12; ++$i) {
-            $this->commitFile(
+            $this->git->commitSnapshot(
+                $storage,
                 sprintf('item%02d.txt', $i),
                 sprintf('Commit %02d', $i),
-                $storage,
-                new CoverageSummary(new ItemMetrics(100, 70 + $i)),
+                new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 70 + $i))),
             );
         }
 
@@ -364,26 +378,26 @@ final class HistoryCommandTest extends TestCase
         );
 
         // Commit 1: all sections (coverage 80%, cog max 8, types 80%)
-        $this->commitSnapshot('m1.txt', 'Commit 1 full', $storage, new QualitySnapshot(
+        $this->git->commitSnapshot($storage, 'm1.txt', 'Commit 1 full', new QualitySnapshot(
             coverage: new CoverageSummary(new ItemMetrics(100, 80)),
             complexity: $complexity(8, 3.0),
             types: $types(8, 10),
         ));
 
         // Commit 2: AST-only backfill with same cog max 8 -> 0, types 85% -> +5.00%
-        $this->commitSnapshot('m1b.txt', 'Commit 1b same cog', $storage, new QualitySnapshot(
+        $this->git->commitSnapshot($storage, 'm1b.txt', 'Commit 1b same cog', new QualitySnapshot(
             complexity: $complexity(8, 3.0),
             types: $types(17, 20),
         ));
 
         // Commit 3: AST-only backfill (no coverage; cog max 6 -> -2, types 90% -> +5%)
-        $this->commitSnapshot('m2.txt', 'Commit 2 ast only', $storage, new QualitySnapshot(
+        $this->git->commitSnapshot($storage, 'm2.txt', 'Commit 2 ast only', new QualitySnapshot(
             complexity: $complexity(6, 2.5),
             types: $types(9, 10),
         ));
 
         // Commit 4: coverage-only (85% -> walks back over AST-only commits to Commit 1 for +5.00%; cog/types N/A)
-        $this->commitSnapshot('m3.txt', 'Commit 3 coverage only', $storage, new QualitySnapshot(
+        $this->git->commitSnapshot($storage, 'm3.txt', 'Commit 3 coverage only', new QualitySnapshot(
             coverage: new CoverageSummary(new ItemMetrics(100, 85)),
         ));
 
@@ -409,7 +423,7 @@ final class HistoryCommandTest extends TestCase
     public function testDisplaysDefaultCoverageColumnsWhenNoCommitsHaveNotes(): void
     {
         $storage = TestContainerFactory::createStorage($this->git->repoDir);
-        $this->commitFile('plain.txt', 'Commit without note', $storage, null);
+        $this->git->commitFile('plain.txt', "Commit without note\n", 'Commit without note');
 
         $tester = TestContainerFactory::createCommandTester('history', $storage);
         $exitCode = $tester->execute(['--no-fetch' => true]);
@@ -418,6 +432,128 @@ final class HistoryCommandTest extends TestCase
         $display = $tester->getDisplay();
         self::assertStringContainsString('Test Coverage', $display);
         $this->assertRowMatches($display, 'Commit without note', 'N/A', '-');
+    }
+
+    public function testHistoryUsesProjectConfigRefAndCliOverride(): void
+    {
+        $storage = TestContainerFactory::createStorage($this->git->repoDir);
+        $this->git->commitSnapshot(
+            $storage,
+            'file.txt',
+            'Commit with custom ref',
+            new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(10, 8))),
+            content: "v1\n",
+            notesRef: 'custom-ref',
+        );
+
+        file_put_contents($this->git->repoDir . '/quality-notes.json', json_encode([
+            'ref' => 'custom-ref',
+        ], JSON_THROW_ON_ERROR));
+
+        $tester = TestContainerFactory::createCommandTester('history', $storage);
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--limit' => '1',
+            '--no-fetch' => true,
+        ]));
+        self::assertStringContainsString('80.00%', $tester->getDisplay());
+
+        // CLI --ref overrides quality-notes.json
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--limit' => '1',
+            '--ref' => 'quality',
+            '--no-fetch' => true,
+        ]));
+        self::assertStringNotContainsString('80.00%', $tester->getDisplay());
+    }
+
+    public function testDisplaysMixedTypeCountInHistoryWhenNonZero(): void
+    {
+        $storage = TestContainerFactory::createStorage($this->git->repoDir);
+        $this->git->commitSnapshot($storage, 'm1.txt', 'Commit with mixed', new QualitySnapshot(
+            types: new TypeCoverageSummary(new TypeCoverageMetrics(
+                typed: 10,
+                total: 10,
+                params: new TypeBucket(10, 10, mixed: 3),
+                returns: new TypeBucket(0, 0, mixed: 0),
+                properties: new TypeBucket(0, 0, mixed: 0),
+                constants: new TypeBucket(0, 0, mixed: 0),
+                mixed: 3,
+            )),
+        ));
+
+        $tester = TestContainerFactory::createCommandTester('history', $storage);
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--limit' => '1',
+            '--no-fetch' => true,
+        ]));
+
+        self::assertStringContainsString('100.00% (3 mixed)', $tester->getDisplay());
+    }
+
+    public function testDisplaysDebtColumnsAndDeltasInHistory(): void
+    {
+        $storage = TestContainerFactory::createStorage($this->git->repoDir);
+        $this->git->commitSnapshot($storage, 'd0.txt', 'Commit 0 no debt', new QualitySnapshot(
+            coverage: new CoverageSummary(new ItemMetrics(10, 8)),
+        ));
+        $this->git->commitSnapshot($storage, 'd1.txt', 'Commit 1 debt', new QualitySnapshot(
+            debt: new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 10)]),
+        ));
+        $this->git->commitSnapshot($storage, 'd2.txt', 'Commit 2 debt reduced', new QualitySnapshot(
+            debt: new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 7)]),
+        ));
+
+        $tester = TestContainerFactory::createCommandTester('history', $storage);
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--limit' => '3',
+            '--no-fetch' => true,
+        ]));
+
+        $display = $tester->getDisplay();
+        self::assertStringContainsString('Debt', $display);
+        self::assertStringContainsString('Debt Δ', $display);
+
+        $rows1 = $this->parseHistoryRowsBySubject($display);
+        self::assertSame(['N/A', '-'], array_slice($rows1['Commit 0 no debt'], 5, 2));
+        self::assertSame(['10', '-'], array_slice($rows1['Commit 1 debt'], 5, 2));
+        self::assertSame(['7', '-3'], array_slice($rows1['Commit 2 debt reduced'], 5, 2));
+
+        // Multi-tool previous note (phpstan: 10, psalm: 8) -> single-tool current (phpstan: 7) renders -3, not -11
+        $this->git->commitSnapshot($storage, 'd3.txt', 'Commit 3 multi-tool base', new QualitySnapshot(
+            debt: new DebtSummary(tools: [
+                'phpstan' => new ToolDebtSummary(total: 10),
+                'psalm' => new ToolDebtSummary(total: 8),
+            ]),
+        ));
+        $this->git->commitSnapshot($storage, 'd4.txt', 'Commit 4 phpstan only', new QualitySnapshot(
+            debt: new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 7)]),
+        ));
+        $this->git->commitSnapshot($storage, 'd5.txt', 'Commit 5 disjoint tool', new QualitySnapshot(
+            debt: new DebtSummary(tools: ['deptrac' => new ToolDebtSummary(total: 2)]),
+        ));
+
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--limit' => '3',
+            '--no-fetch' => true,
+        ]));
+        $rows2 = $this->parseHistoryRowsBySubject($tester->getDisplay());
+        self::assertSame(['7', '-3'], array_slice($rows2['Commit 4 phpstan only'], 2, 2));
+        self::assertSame(['2', '-'], array_slice($rows2['Commit 5 disjoint tool'], 2, 2));
+
+        // Tool-less DebtSummary entries still compute total delta
+        $this->git->commitSnapshot($storage, 'd6.txt', 'Commit 6 empty tools base', new QualitySnapshot(
+            debt: new DebtSummary(total: 4),
+        ));
+        $this->git->commitSnapshot($storage, 'd7.txt', 'Commit 7 empty tools curr', new QualitySnapshot(
+            debt: new DebtSummary(total: 1),
+        ));
+        self::assertSame(Command::SUCCESS, $tester->execute([
+            '--limit' => '2',
+            '--no-fetch' => true,
+        ]));
+        $rows3 = $this->parseHistoryRowsBySubject($tester->getDisplay());
+        self::assertSame(['4', '-'], array_slice($rows3['Commit 6 empty tools base'], 2, 2));
+        self::assertSame(['1', '-3'], array_slice($rows3['Commit 7 empty tools curr'], 2, 2));
     }
 
     private function assertMultiRowMatches(
@@ -451,18 +587,6 @@ final class HistoryCommandTest extends TestCase
         self::fail(sprintf('Could not find multi-metric row for "%s" in:%s%s', $subject, PHP_EOL, $display));
     }
 
-    private function commitSnapshot(
-        string $filename,
-        string $message,
-        GitNotesStorage $storage,
-        QualitySnapshot $snapshot,
-    ): void {
-        file_put_contents($this->git->repoDir . '/' . $filename, $message . "\n");
-        $this->git->runGit(['add', $filename]);
-        $this->git->runGit(['commit', '-m', $message]);
-        $storage->recordNote($snapshot);
-    }
-
     private function assertRowMatches(string $display, string $subject, string $expectedCoverage, string $expectedDelta): void
     {
         foreach (explode("\n", $display) as $line) {
@@ -480,141 +604,6 @@ final class HistoryCommandTest extends TestCase
         }
 
         self::fail(sprintf('Could not find table row for subject "%s" in output:%s%s', $subject, PHP_EOL, $display));
-    }
-
-    private function commitFile(
-        string $filename,
-        string $message,
-        GitNotesStorage $storage,
-        ?CoverageSummary $summary,
-        ?string $date = null,
-    ): void {
-        file_put_contents($this->git->repoDir . '/' . $filename, $message . "\n");
-        $this->git->runGit(['add', $filename]);
-        $env = $date !== null ? ['GIT_AUTHOR_DATE' => $date, 'GIT_COMMITTER_DATE' => $date] : null;
-        $this->git->runGit(['commit', '-m', $message], env: $env);
-
-        if ($summary !== null) {
-            $storage->recordNote(new QualitySnapshot(coverage: $summary));
-        }
-    }
-
-    public function testHistoryUsesProjectConfigRefAndCliOverride(): void
-    {
-        $storage = TestContainerFactory::createStorage($this->git->repoDir);
-        file_put_contents($this->git->repoDir . '/file.txt', "v1\n");
-        $this->git->runGit(['add', 'file.txt']);
-        $this->git->runGit(['commit', '-m', 'Commit with custom ref']);
-        $storage->recordNote(new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(10, 8))), 'HEAD', 'custom-ref');
-
-        file_put_contents($this->git->repoDir . '/quality-notes.json', json_encode([
-            'ref' => 'custom-ref',
-        ], JSON_THROW_ON_ERROR));
-
-        $tester = TestContainerFactory::createCommandTester('history', $storage);
-        self::assertSame(Command::SUCCESS, $tester->execute([
-            '--limit' => '1',
-            '--no-fetch' => true,
-        ]));
-        self::assertStringContainsString('80.00%', $tester->getDisplay());
-
-        // CLI --ref overrides quality-notes.json
-        self::assertSame(Command::SUCCESS, $tester->execute([
-            '--limit' => '1',
-            '--ref' => 'quality',
-            '--no-fetch' => true,
-        ]));
-        self::assertStringNotContainsString('80.00%', $tester->getDisplay());
-    }
-
-    public function testDisplaysMixedTypeCountInHistoryWhenNonZero(): void
-    {
-        $storage = TestContainerFactory::createStorage($this->git->repoDir);
-        $this->commitSnapshot('m1.txt', 'Commit with mixed', $storage, new QualitySnapshot(
-            types: new TypeCoverageSummary(new TypeCoverageMetrics(
-                typed: 10,
-                total: 10,
-                params: new TypeBucket(10, 10, mixed: 3),
-                returns: new TypeBucket(0, 0, mixed: 0),
-                properties: new TypeBucket(0, 0, mixed: 0),
-                constants: new TypeBucket(0, 0, mixed: 0),
-                mixed: 3,
-            )),
-        ));
-
-        $tester = TestContainerFactory::createCommandTester('history', $storage);
-        self::assertSame(Command::SUCCESS, $tester->execute([
-            '--limit' => '1',
-            '--no-fetch' => true,
-        ]));
-
-        self::assertStringContainsString('100.00% (3 mixed)', $tester->getDisplay());
-    }
-
-    public function testDisplaysDebtColumnsAndDeltasInHistory(): void
-    {
-        $storage = TestContainerFactory::createStorage($this->git->repoDir);
-        $this->commitSnapshot('d0.txt', 'Commit 0 no debt', $storage, new QualitySnapshot(
-            coverage: new CoverageSummary(new ItemMetrics(10, 8)),
-        ));
-        $this->commitSnapshot('d1.txt', 'Commit 1 debt', $storage, new QualitySnapshot(
-            debt: new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 10)]),
-        ));
-        $this->commitSnapshot('d2.txt', 'Commit 2 debt reduced', $storage, new QualitySnapshot(
-            debt: new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 7)]),
-        ));
-
-        $tester = TestContainerFactory::createCommandTester('history', $storage);
-        self::assertSame(Command::SUCCESS, $tester->execute([
-            '--limit' => '3',
-            '--no-fetch' => true,
-        ]));
-
-        $display = $tester->getDisplay();
-        self::assertStringContainsString('Debt', $display);
-        self::assertStringContainsString('Debt Δ', $display);
-
-        $rows1 = $this->parseHistoryRowsBySubject($display);
-        self::assertSame(['N/A', '-'], array_slice($rows1['Commit 0 no debt'], 5, 2));
-        self::assertSame(['10', '-'], array_slice($rows1['Commit 1 debt'], 5, 2));
-        self::assertSame(['7', '-3'], array_slice($rows1['Commit 2 debt reduced'], 5, 2));
-
-        // Multi-tool previous note (phpstan: 10, psalm: 8) -> single-tool current (phpstan: 7) renders -3, not -11
-        $this->commitSnapshot('d3.txt', 'Commit 3 multi-tool base', $storage, new QualitySnapshot(
-            debt: new DebtSummary(tools: [
-                'phpstan' => new ToolDebtSummary(total: 10),
-                'psalm' => new ToolDebtSummary(total: 8),
-            ]),
-        ));
-        $this->commitSnapshot('d4.txt', 'Commit 4 phpstan only', $storage, new QualitySnapshot(
-            debt: new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: 7)]),
-        ));
-        $this->commitSnapshot('d5.txt', 'Commit 5 disjoint tool', $storage, new QualitySnapshot(
-            debt: new DebtSummary(tools: ['deptrac' => new ToolDebtSummary(total: 2)]),
-        ));
-
-        self::assertSame(Command::SUCCESS, $tester->execute([
-            '--limit' => '3',
-            '--no-fetch' => true,
-        ]));
-        $rows2 = $this->parseHistoryRowsBySubject($tester->getDisplay());
-        self::assertSame(['7', '-3'], array_slice($rows2['Commit 4 phpstan only'], 2, 2));
-        self::assertSame(['2', '-'], array_slice($rows2['Commit 5 disjoint tool'], 2, 2));
-
-        // Tool-less DebtSummary entries still compute total delta
-        $this->commitSnapshot('d6.txt', 'Commit 6 empty tools base', $storage, new QualitySnapshot(
-            debt: new DebtSummary(total: 4),
-        ));
-        $this->commitSnapshot('d7.txt', 'Commit 7 empty tools curr', $storage, new QualitySnapshot(
-            debt: new DebtSummary(total: 1),
-        ));
-        self::assertSame(Command::SUCCESS, $tester->execute([
-            '--limit' => '2',
-            '--no-fetch' => true,
-        ]));
-        $rows3 = $this->parseHistoryRowsBySubject($tester->getDisplay());
-        self::assertSame(['4', '-'], array_slice($rows3['Commit 6 empty tools base'], 2, 2));
-        self::assertSame(['1', '-3'], array_slice($rows3['Commit 7 empty tools curr'], 2, 2));
     }
 
     /**
