@@ -22,7 +22,7 @@ Because Git stores notes outside `refs/heads/*` and `refs/tags/*`, normal `git c
 
 ## Requirements
 
-- **PHP 8.4+** (`ext-json`, `ext-simplexml`)
+- **PHP 8.4+** (`ext-json`, `ext-libxml`, `ext-simplexml`, `ext-tokenizer`)
 - **Git**
 
 ## Installation
@@ -93,7 +93,7 @@ jobs:
       - run: composer install --no-interaction --prefer-dist
       - run: vendor/bin/phpunit --coverage-clover=coverage.xml
 
-      - uses: sebb/quality-notes@v0.4.0
+      - uses: sebb/quality-notes@v0.5.0
         with:
           clover-file: coverage.xml
           source: src
@@ -138,6 +138,7 @@ In the default `auto` mode, the action:
 | `pr-comment` | `false` | Post or update a sticky quality report comment on pull requests (`true` or `false`; `compare`/`auto` mode only, cannot be combined with `mode: record`) |
 | `annotations` | `false` | Emit GitHub Actions inline diff annotations (`::warning` / `::error`) for quality findings (`true` or `false`; `compare`/`auto` mode only, cannot be combined with `mode: record`) |
 | `sarif` | `''` | Write a SARIF 2.1.0 report to this file path (`compare`/`auto` mode only, cannot be combined with `mode: record`) |
+| `markdown-out` | `''` | Write the Markdown quality report to this file path (`compare`/`auto` mode only, cannot be combined with `mode: record`) |
 | `github-token` | `${{ github.token }}` | GitHub token used to post or update pull request comments |
 
 ### Action Outputs
@@ -484,7 +485,7 @@ If your runners mirror container images in a private registry, override the `ima
 | `remote` | `''` | Git remote name (defaults to config or `origin`) |
 | `push` | `true` | Push recorded notes back to the remote (`true` or `false`) |
 | `mr_comment` | `false` | Post or update a sticky quality report comment on Merge Requests (`true` or `false`; `compare`/`auto` mode only, cannot be combined with `mode: record`) |
-| `gitlab_codequality` | `gl-code-quality-report.json` | Output path for the GitLab Code Quality JSON report (skipped on CLI when `mode` is `record`, writing an empty `[]` placeholder for the artifact) |
+| `gitlab_codequality` | `gl-code-quality-report.json` | Output path for the GitLab Code Quality JSON report (set to `''` to disable; skipped on CLI when `mode` is `record`, writing an empty `[]` placeholder for the artifact) |
 | `markdown_out` | `''` | Optional output path for the Markdown quality report (skipped on CLI when `mode` is `record`) |
 | `rules` | MR events + `$CI_DEFAULT_BRANCH` | Job `rules:` array controlling when the job runs |
 

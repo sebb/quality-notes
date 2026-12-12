@@ -123,7 +123,7 @@ spec:
     gitlab_codequality:
       type: string
       default: 'gl-code-quality-report.json'
-      description: 'Output path for the GitLab Code Quality JSON report (skipped on CLI when mode is "record", writing an empty [] placeholder for the artifact)'
+      description: 'Output path for the GitLab Code Quality JSON report (set to '''' to disable; skipped on CLI when mode is "record", writing an empty [] placeholder for the artifact)'
     markdown_out:
       type: string
       default: ''
@@ -173,6 +173,30 @@ $[[ inputs.job_name ]]:
   script:
     - |
       set -eu
+
+      NL=$(printf '\nx')
+      NL=${NL%x}
+      QN_SPLIT_ARGS=""
+
+      append_split_opt() {
+        _flag="$1"
+        _raw="${2:-}"
+        if [ -z "$_raw" ]; then
+          return 0
+        fi
+        _old_ifs="$IFS"
+        IFS=",${NL}"
+        set -f
+        for _item in $_raw; do
+          _item=$(printf '%s' "$_item" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          if [ -n "$_item" ]; then
+            QN_SPLIT_ARGS="${QN_SPLIT_ARGS}${_flag}=${_item}${NL}"
+          fi
+        done
+        set +f
+        IFS="$_old_ifs"
+      }
+
       set -- --mode="$QN_MODE" --provider=gitlab
 
       if [ -n "${QN_STRATEGY:-}" ]; then
@@ -203,68 +227,20 @@ $[[ inputs.job_name ]]:
         set -- "$@" --config="$QN_CONFIG"
       fi
 
-      if [ -n "${QN_SOURCE:-}" ]; then
-        NL=$(printf '\nx')
-        NL=${NL%x}
-        OLD_IFS=$IFS
-        IFS=",${NL}"
-        set -f
-        for src_path in $QN_SOURCE; do
-          src_path=$(printf '%s' "$src_path" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-          if [ -n "$src_path" ]; then
-            set -- "$@" --source="$src_path"
-          fi
-        done
-        set +f
-        IFS=$OLD_IFS
-      fi
+      append_split_opt --source "${QN_SOURCE:-}"
+      append_split_opt --phpstan-baseline "${QN_PHPSTAN_BASELINE:-}"
+      append_split_opt --psalm-baseline "${QN_PSALM_BASELINE:-}"
+      append_split_opt --deptrac-baseline "${QN_DEPTRAC_BASELINE:-}"
 
-      if [ -n "${QN_PHPSTAN_BASELINE:-}" ]; then
-        NL=$(printf '\nx')
-        NL=${NL%x}
-        OLD_IFS=$IFS
-        IFS=",${NL}"
+      if [ -n "$QN_SPLIT_ARGS" ]; then
+        OLD_IFS="$IFS"
+        IFS="$NL"
         set -f
-        for baseline_path in $QN_PHPSTAN_BASELINE; do
-          baseline_path=$(printf '%s' "$baseline_path" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-          if [ -n "$baseline_path" ]; then
-            set -- "$@" --phpstan-baseline="$baseline_path"
-          fi
+        for _arg in $QN_SPLIT_ARGS; do
+          set -- "$@" "$_arg"
         done
         set +f
-        IFS=$OLD_IFS
-      fi
-
-      if [ -n "${QN_PSALM_BASELINE:-}" ]; then
-        NL=$(printf '\nx')
-        NL=${NL%x}
-        OLD_IFS=$IFS
-        IFS=",${NL}"
-        set -f
-        for baseline_path in $QN_PSALM_BASELINE; do
-          baseline_path=$(printf '%s' "$baseline_path" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-          if [ -n "$baseline_path" ]; then
-            set -- "$@" --psalm-baseline="$baseline_path"
-          fi
-        done
-        set +f
-        IFS=$OLD_IFS
-      fi
-
-      if [ -n "${QN_DEPTRAC_BASELINE:-}" ]; then
-        NL=$(printf '\nx')
-        NL=${NL%x}
-        OLD_IFS=$IFS
-        IFS=",${NL}"
-        set -f
-        for baseline_path in $QN_DEPTRAC_BASELINE; do
-          baseline_path=$(printf '%s' "$baseline_path" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-          if [ -n "$baseline_path" ]; then
-            set -- "$@" --deptrac-baseline="$baseline_path"
-          fi
-        done
-        set +f
-        IFS=$OLD_IFS
+        IFS="$OLD_IFS"
       fi
 
       if [ "${QN_PUSH:-true}" = "true" ]; then
@@ -342,5 +318,5 @@ $[[ inputs.job_name ]]:
   artifacts:
     when: always
     reports:
-      codequality: $[[ inputs.gitlab_codequality ]]
+      codequality: $QN_GITLAB_CODEQUALITY
   rules: $[[ inputs.rules ]]

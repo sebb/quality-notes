@@ -3,3 +3,8 @@ parameters:
     paths:
         - src
         - tests
+        - bin/quality-notes
+        - bin/dump-container
+        - config/services.php
+        - composer-dependency-analyser.php
+        - .php-cs-fixer.dist.php

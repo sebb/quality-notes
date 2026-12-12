@@ -119,6 +119,10 @@ inputs:
     description: 'Write a SARIF 2.1.0 report to this file path (compare/auto mode only, cannot be combined with mode: record)'
     required: false
     default: ''
+  markdown-out:
+    description: 'Write the Markdown quality report to this file path (compare/auto mode only, cannot be combined with mode: record)'
+    required: false
+    default: ''
   github-token:
     description: 'GitHub token used to post or update pull request comments'
     required: false
@@ -164,6 +168,7 @@ runs:
         PR_COMMENT: ${{ inputs.pr-comment }}
         GITHUB_ANNOTATIONS: ${{ inputs.annotations }}
         SARIF_FILE: ${{ inputs.sarif }}
+        MARKDOWN_OUT: ${{ inputs.markdown-out }}
         FAIL_UNDER: ${{ inputs.fail-under }}
         MAX_DROP: ${{ inputs.max-drop }}
         MAX_COGNITIVE_COMPLEXITY: ${{ inputs.max-cognitive-complexity }}
@@ -179,10 +184,36 @@ runs:
         GITHUB_PR_NUMBER: ${{ github.event.pull_request.number }}
         GH_TOKEN: ${{ inputs.github-token }}
       run: |
+        set -euo pipefail
+
         ARGS=(
           --mode="$MODE"
           --provider=github
         )
+
+        append_split_options() {
+          local flag="$1"
+          local value="${2:-}"
+          if [ -z "$value" ]; then
+            return 0
+          fi
+
+          local -a raw_items=()
+          local item
+          set -f
+          IFS=$',\n' read -r -d '' -a raw_items < <(printf '%s\0' "$value") || true
+          set +f
+
+          if [ "${#raw_items[@]}" -gt 0 ]; then
+            for item in "${raw_items[@]}"; do
+              item="${item#"${item%%[![:space:]]*}"}"
+              item="${item%"${item##*[![:space:]]}"}"
+              if [ -n "$item" ]; then
+                ARGS+=("$flag=$item")
+              fi
+            done
+          fi
+        }
 
         if [ -n "$STRATEGY" ]; then
           ARGS+=(--strategy="$STRATEGY")
@@ -212,57 +243,10 @@ runs:
           ARGS+=(--config="$CONFIG_FILE")
         fi
 
-        if [ -n "$SOURCE_INPUT" ]; then
-          set -f
-          IFS=$',\n' read -r -d '' -a RAW_SOURCES < <(printf '%s\0' "$SOURCE_INPUT") || true
-          set +f
-          for src_path in "${RAW_SOURCES[@]}"; do
-            src_path="${src_path#"${src_path%%[![:space:]]*}"}"
-            src_path="${src_path%"${src_path##*[![:space:]]}"}"
-            if [ -n "$src_path" ]; then
-              ARGS+=(--source="$src_path")
-            fi
-          done
-        fi
-
-        if [ -n "$PHPSTAN_BASELINE_INPUT" ]; then
-          set -f
-          IFS=$',\n' read -r -d '' -a RAW_PHPSTAN_BASELINES < <(printf '%s\0' "$PHPSTAN_BASELINE_INPUT") || true
-          set +f
-          for baseline_path in "${RAW_PHPSTAN_BASELINES[@]}"; do
-            baseline_path="${baseline_path#"${baseline_path%%[![:space:]]*}"}"
-            baseline_path="${baseline_path%"${baseline_path##*[![:space:]]}"}"
-            if [ -n "$baseline_path" ]; then
-              ARGS+=(--phpstan-baseline="$baseline_path")
-            fi
-          done
-        fi
-
-        if [ -n "$PSALM_BASELINE_INPUT" ]; then
-          set -f
-          IFS=$',\n' read -r -d '' -a RAW_PSALM_BASELINES < <(printf '%s\0' "$PSALM_BASELINE_INPUT") || true
-          set +f
-          for baseline_path in "${RAW_PSALM_BASELINES[@]}"; do
-            baseline_path="${baseline_path#"${baseline_path%%[![:space:]]*}"}"
-            baseline_path="${baseline_path%"${baseline_path##*[![:space:]]}"}"
-            if [ -n "$baseline_path" ]; then
-              ARGS+=(--psalm-baseline="$baseline_path")
-            fi
-          done
-        fi
-
-        if [ -n "$DEPTRAC_BASELINE_INPUT" ]; then
-          set -f
-          IFS=$',\n' read -r -d '' -a RAW_DEPTRAC_BASELINES < <(printf '%s\0' "$DEPTRAC_BASELINE_INPUT") || true
-          set +f
-          for baseline_path in "${RAW_DEPTRAC_BASELINES[@]}"; do
-            baseline_path="${baseline_path#"${baseline_path%%[![:space:]]*}"}"
-            baseline_path="${baseline_path%"${baseline_path##*[![:space:]]}"}"
-            if [ -n "$baseline_path" ]; then
-              ARGS+=(--deptrac-baseline="$baseline_path")
-            fi
-          done
-        fi
+        append_split_options --source "${SOURCE_INPUT:-}"
+        append_split_options --phpstan-baseline "${PHPSTAN_BASELINE_INPUT:-}"
+        append_split_options --psalm-baseline "${PSALM_BASELINE_INPUT:-}"
+        append_split_options --deptrac-baseline "${DEPTRAC_BASELINE_INPUT:-}"
 
         if [ "$PUSH_NOTES" = "true" ]; then
           ARGS+=(--push)
@@ -280,6 +264,10 @@ runs:
 
         if [ -n "$SARIF_FILE" ]; then
           ARGS+=(--sarif="$SARIF_FILE")
+        fi
+
+        if [ -n "$MARKDOWN_OUT" ]; then
+          ARGS+=(--markdown-out="$MARKDOWN_OUT")
         fi
 
         if [ -n "$FAIL_UNDER" ]; then

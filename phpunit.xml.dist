@@ -6,12 +6,22 @@
          executionOrder="defects"
          resolveDependencies="true"
          beStrictAboutOutputDuringTests="true"
+         failOnNotice="true"
+         failOnDeprecation="true"
          failOnRisky="true"
          failOnWarning="true"
          colors="true">
     <testsuites>
-        <testsuite name="default">
+        <testsuite name="unit">
             <directory>tests</directory>
+            <exclude>tests/Command</exclude>
+            <exclude>tests/DependencyInjection</exclude>
+            <exclude>tests/Git</exclude>
+        </testsuite>
+        <testsuite name="integration">
+            <directory>tests/Command</directory>
+            <directory>tests/DependencyInjection</directory>
+            <directory>tests/Git</directory>
         </testsuite>
     </testsuites>
 
