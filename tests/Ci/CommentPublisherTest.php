@@ -140,6 +140,26 @@ final class CommentPublisherTest extends TestCase
         self::assertLessThanOrEqual(18, strlen($tinyFormatted));
         self::assertTrue(mb_check_encoding($tinyFormatted, 'UTF-8'));
 
+        $zeroBodyBudget = strlen(CommentPublisherInterface::MARKER . "\n") + strlen("\n_Truncated._\n");
+        $minimalFormatted = $formatter->format(
+            CommentPublisherInterface::MARKER,
+            "line one\nline two",
+            $zeroBodyBudget,
+            '_Truncated._',
+        );
+        self::assertSame(CommentPublisherInterface::MARKER . "\n_Truncated._\n", $minimalFormatted);
+
+        $closedFenceThenTruncated = "```php\necho 1;\n```\n\n" . str_repeat("after fence\n", 10);
+        $closedFenceFormatted = $formatter->format(
+            CommentPublisherInterface::MARKER,
+            $closedFenceThenTruncated,
+            80,
+            '_Truncated._',
+        );
+        self::assertLessThanOrEqual(80, strlen($closedFenceFormatted));
+        self::assertSame(2, substr_count($closedFenceFormatted, '```'));
+        self::assertStringEndsWith("\n_Truncated._\n", $closedFenceFormatted);
+
         self::assertSame('', $formatter->format(CommentPublisherInterface::MARKER, 'anything', 0, '_Truncated._'));
     }
 

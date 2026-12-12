@@ -51,11 +51,7 @@ final readonly class CommentBodyFormatter
         }
 
         if ($truncated === '') {
-            $minimal = $prefix . $truncationNotice . "\n";
-
-            return strlen($minimal) <= $maxReportBytes
-                ? $minimal
-                : mb_strcut($prefix . $truncationNotice, 0, $maxReportBytes, 'UTF-8');
+            return $prefix . $truncationNotice . "\n";
         }
 
         return $prefix . $truncated . $closingTags . $suffix;

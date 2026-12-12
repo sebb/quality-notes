@@ -331,7 +331,16 @@ final class CiContextResolverTest extends TestCase
                 'GITHUB_ACTIONS' => 'true',
                 'GITHUB_EVENT_PATH' => $eventFile,
             ])->pullRequestId);
+
+            chmod($eventFile, 0000);
+            if (!is_readable($eventFile)) {
+                self::assertNull($resolver->resolve(env: [
+                    'GITHUB_ACTIONS' => 'true',
+                    'GITHUB_EVENT_PATH' => $eventFile,
+                ])->pullRequestId);
+            }
         } finally {
+            @chmod($eventFile, 0600);
             @unlink($eventFile);
         }
     }

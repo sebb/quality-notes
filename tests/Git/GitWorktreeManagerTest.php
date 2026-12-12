@@ -99,4 +99,37 @@ final class GitWorktreeManagerTest extends TestCase
 
         self::assertDirectoryExists('/');
     }
+
+    public function testDeleteDirectoryRecursivelyHandlesSymlinksAndNonDirectoryPaths(): void
+    {
+        $tempRoot = sys_get_temp_dir() . '/quality-notes-wt-edge-' . bin2hex(random_bytes(4));
+        mkdir($tempRoot, 0777, true);
+        $manager = new GitWorktreeManager(new GitProcessRunner());
+
+        try {
+            $targetDir = $tempRoot . '/target-dir';
+            mkdir($targetDir, 0777, true);
+            file_put_contents($targetDir . '/keep.txt', 'keep');
+
+            $symlinkPath = $tempRoot . '/dir-link';
+            symlink($targetDir, $symlinkPath);
+            self::assertDirectoryExists($symlinkPath);
+
+            $manager->deleteDirectoryRecursively($symlinkPath);
+            self::assertFalse(is_link($symlinkPath));
+            self::assertFileDoesNotExist($symlinkPath);
+            self::assertDirectoryExists($targetDir);
+            self::assertFileExists($targetDir . '/keep.txt');
+
+            $regularFile = $tempRoot . '/regular.txt';
+            file_put_contents($regularFile, 'hello');
+            $manager->deleteDirectoryRecursively($regularFile);
+            self::assertFileExists($regularFile);
+
+            $manager->deleteDirectoryRecursively($tempRoot . '/missing-path');
+            self::assertDirectoryDoesNotExist($tempRoot . '/missing-path');
+        } finally {
+            $manager->deleteDirectoryRecursively($tempRoot);
+        }
+    }
 }

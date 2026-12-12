@@ -101,6 +101,15 @@ final class GitRemoteAuthTest extends TestCase
                 'GIT_CONFIG_KEY_0' => 'http.https://gitlab.example.com/group/project.git.extraHeader',
                 'GIT_CONFIG_VALUE_0' => 'Authorization: Bearer tok123',
             ], $auth->toGitEnv());
+
+            putenv('GIT_CONFIG_COUNT');
+            $_ENV['GIT_CONFIG_COUNT'] = '4';
+
+            self::assertSame([
+                'GIT_CONFIG_COUNT' => '5',
+                'GIT_CONFIG_KEY_4' => 'http.https://gitlab.example.com/group/project.git.extraHeader',
+                'GIT_CONFIG_VALUE_4' => 'Authorization: Bearer tok123',
+            ], $auth->toGitEnv());
         } finally {
             if ($previousEnv === false) {
                 putenv('GIT_CONFIG_COUNT');

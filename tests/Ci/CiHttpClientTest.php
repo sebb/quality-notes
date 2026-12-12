@@ -135,6 +135,34 @@ final class CiHttpClientTest extends TestCase
                 'expectedUrl' => 'https://api.example.com/v3/items',
                 'expectedMethod' => 'POST',
             ],
+            [
+                'status' => 308,
+                'startUrl' => 'https://api.example.com/v1/items/123',
+                'location' => '/v2/./items',
+                'expectedUrl' => 'https://api.example.com/v2/items',
+                'expectedMethod' => 'POST',
+            ],
+            [
+                'status' => 308,
+                'startUrl' => 'https://api.example.com/v1/items/123',
+                'location' => '/v2/.',
+                'expectedUrl' => 'https://api.example.com/v2/',
+                'expectedMethod' => 'POST',
+            ],
+            [
+                'status' => 308,
+                'startUrl' => 'https://api.example.com/v1/items/123',
+                'location' => '/v2/sub/..',
+                'expectedUrl' => 'https://api.example.com/v2/',
+                'expectedMethod' => 'POST',
+            ],
+            [
+                'status' => 308,
+                'startUrl' => 'https://api.example.com/v1/items/123',
+                'location' => '/..',
+                'expectedUrl' => 'https://api.example.com/',
+                'expectedMethod' => 'POST',
+            ],
         ];
 
         foreach ($cases as $case) {
@@ -188,6 +216,9 @@ final class CiHttpClientTest extends TestCase
 
     public function testRefusesCrossOriginAndInsecureRedirectsWithoutSecondRequest(): void
     {
+        self::assertFalse(CiHttpClient::hasSameHttpsOrigin('https://api.example.com', 'http://:80'));
+        self::assertFalse(CiHttpClient::hasSameHttpsOrigin('http://:80', 'https://api.example.com'));
+
         foreach ([
             'https://evil.example.com/steal',
             'http://api.example.com/downgrade',

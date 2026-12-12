@@ -211,11 +211,7 @@ final readonly class CiHttpClient
         $output = '';
 
         while ($input !== '') {
-            if (str_starts_with($input, '../')) {
-                $input = substr($input, 3);
-            } elseif (str_starts_with($input, './')) {
-                $input = substr($input, 2);
-            } elseif (str_starts_with($input, '/./')) {
+            if (str_starts_with($input, '/./')) {
                 $input = '/' . substr($input, 3);
             } elseif ($input === '/.') {
                 $input = '/';
@@ -227,8 +223,6 @@ final readonly class CiHttpClient
                 $input = '/';
                 $lastSlash = strrpos($output, '/');
                 $output = $lastSlash === false ? '' : substr($output, 0, $lastSlash);
-            } elseif ($input === '.' || $input === '..') {
-                $input = '';
             } else {
                 $segmentStart = str_starts_with($input, '/') ? 1 : 0;
                 $nextSlash = strpos($input, '/', $segmentStart);

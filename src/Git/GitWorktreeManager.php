@@ -72,9 +72,6 @@ final readonly class GitWorktreeManager
         }
 
         $target = rtrim($trimmed, '/\\');
-        if ($target === '') {
-            return;
-        }
 
         if (is_link($target)) {
             @unlink($target);
@@ -92,10 +89,7 @@ final readonly class GitWorktreeManager
         );
 
         foreach ($iterator as $item) {
-            if (!$item instanceof SplFileInfo) {
-                continue;
-            }
-
+            /** @var SplFileInfo $item */
             $pathname = $item->getPathname();
             $parentDir = dirname($pathname);
             if (!is_writable($parentDir)) {

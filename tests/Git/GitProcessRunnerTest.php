@@ -67,6 +67,7 @@ final class GitProcessRunnerTest extends TestCase
         );
 
         self::assertSame('unchanged', $runner->redactSecret('unchanged', null));
+        self::assertSame('unchanged', $runner->redactSecret('unchanged', new GitRemoteAuth('https://example.com/repo.git', '', '')));
         self::assertSame('Authorization: *** and tok=***', $runner->redactSecret('Authorization: Bearer glpat-xyz_123 and tok=glpat-xyz_123', $auth));
     }
 

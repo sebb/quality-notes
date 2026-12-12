@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sebb\QualityNotes\Tests\Git;
 
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 use Sebb\QualityNotes\Coverage\CoverageSummary;
 use Sebb\QualityNotes\Coverage\ItemMetrics;
 use Sebb\QualityNotes\Git\BaselineResolutionStrategy;
@@ -26,7 +27,87 @@ final class GitNotesSyncServiceTest extends TestCase
         self::assertSame('refs/notes/remotes/origin/quality', $service->buildRemoteTrackingRef('refs/notes/quality', 'origin'));
         self::assertSame('refs/notes/remotes/upstream/quality', $service->buildRemoteTrackingRef('quality', 'upstream'));
         self::assertSame('refs/notes/remotes/my-remote_lock/custom', $service->buildRemoteTrackingRef('/refs/notes/custom/', 'my..remote.lock'));
+        self::assertSame('refs/notes/remotes/origin/custom/quality', $service->buildRemoteTrackingRef('refs/custom/quality', 'origin'));
         self::assertSame('refs/notes/remotes/remote/quality', $service->buildRemoteTrackingRef('refs/notes/', '///'));
+    }
+
+    public function testHandlesEmptyNoteInvalidNotesRefAndMergeFailure(): void
+    {
+        $git = TestGitRepository::create('quality-notes-sync-edges', withRemote: true);
+
+        try {
+            file_put_contents($git->repoDir . '/app.txt', "v1\n");
+            $git->runGit(['add', 'app.txt']);
+            $git->runGit(['commit', '-m', 'Initial']);
+            $headSha = $git->runGit(['rev-parse', 'HEAD']);
+            $git->runGit(['push', '-u', 'origin', 'main']);
+
+            $runner = new GitProcessRunner($git->repoDir);
+            $service = new GitNotesSyncService($runner, new GitRepository($runner), QualitySerializer::createDefault());
+
+            // Empty note returns null on readNote()
+            $git->runGit(['notes', '--ref=quality', 'add', '-f', '--allow-empty', '-m', '', $headSha]);
+            self::assertNull($service->readNote($headSha));
+
+            // listNoteBlobs() returns [] when git notes list fails (e.g. outside a git repository)
+            $nonGitRunner = new GitProcessRunner($git->rootDir);
+            $nonGitService = new GitNotesSyncService($nonGitRunner, new GitRepository($nonGitRunner), QualitySerializer::createDefault());
+            self::assertSame([], $nonGitService->listNoteBlobs('quality'));
+
+            // recordNote() throws RuntimeException when git notes add fails
+            try {
+                $service->recordNote(
+                    new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(10, 8))),
+                    $headSha,
+                    'invalid..ref',
+                );
+                self::fail('Expected RuntimeException for failed git notes add.');
+            } catch (RuntimeException $e) {
+                self::assertStringContainsString('Failed to write git note on', $e->getMessage());
+            }
+
+            // Push a valid note from a clone so fetchNotes() finds a remote notes ref and executes `git notes merge`
+            $cloneDir = $git->createClone('clone-merge-fail', 'Clone', 'clone@example.com');
+            $cloneRunner = new GitProcessRunner($cloneDir);
+            $cloneService = new GitNotesSyncService($cloneRunner, new GitRepository($cloneRunner), QualitySerializer::createDefault());
+            $cloneService->recordNote(
+                new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(10, 9))),
+                $headSha,
+            );
+            $cloneService->pushNotes();
+
+            $shimDir = $git->rootDir . '/merge-fail-bin';
+            mkdir($shimDir, 0777, true);
+            $realGit = trim((string) shell_exec('command -v git'));
+            self::assertNotSame('', $realGit);
+
+            $shimPath = $shimDir . '/git';
+            file_put_contents($shimPath, sprintf(<<<'SH'
+            #!/bin/sh
+            case " $* " in
+                *" notes "*" merge "*)
+                    echo "simulated notes merge failure" >&2
+                    exit 1
+                    ;;
+            esac
+            exec "%s" "$@"
+            SH, $realGit));
+            chmod($shimPath, 0755);
+
+            $previousPath = getenv('PATH') ?: '';
+
+            try {
+                putenv('PATH=' . $shimDir . ':' . $previousPath);
+
+                $this->expectException(RuntimeException::class);
+                $this->expectExceptionMessage('Failed to synchronize quality notes from remote "origin". simulated notes merge failure');
+                $service->fetchNotes();
+            } finally {
+                putenv('PATH=' . $previousPath);
+            }
+        } finally {
+            $git->cleanup();
+        }
     }
 
     public function testResolveBaselineAndGetHistoryPrefilterWithListNoteBlobsToAvoidNPlusOne(): void

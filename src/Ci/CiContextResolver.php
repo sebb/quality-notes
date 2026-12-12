@@ -191,7 +191,7 @@ final readonly class CiContextResolver
             return null;
         }
 
-        $raw = file_get_contents($eventPath);
+        $raw = @file_get_contents($eventPath);
         if ($raw === false) {
             return null;
         }
