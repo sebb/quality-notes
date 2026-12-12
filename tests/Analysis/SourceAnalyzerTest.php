@@ -542,4 +542,68 @@ PHP);
         self::assertSame(3, $result->complexity->items['App\Service\WithAnonymous']->cyclomatic->total);
         self::assertSame(1, $result->complexity->items['App\Service\WithAnonymous']->cognitive->total);
     }
+
+    public function testMergesTypeAndComplexityMetricsAcrossDuplicateClassDefinitions(): void
+    {
+        file_put_contents($this->tempDir . '/src/Service/DuplicateA.php', <<<'PHP'
+        <?php
+
+        declare(strict_types=1);
+
+        namespace App\Service;
+
+        final class SharedClass
+        {
+            public function first(int $a): int
+            {
+                return $a;
+            }
+        }
+        PHP);
+
+        file_put_contents($this->tempDir . '/src/Service/DuplicateB.php', <<<'PHP'
+        <?php
+
+        declare(strict_types=1);
+
+        namespace App\Service;
+
+        final class SharedClass
+        {
+            public function second(mixed $b): string
+            {
+                return (string) $b;
+            }
+        }
+        PHP);
+
+        $result = $this->createAnalyzer()->analyze(['src/Service'], $this->tempDir);
+
+        self::assertArrayHasKey('App\Service\SharedClass', $result->complexity->items);
+        self::assertSame(2, $result->complexity->items['App\Service\SharedClass']->methods);
+        self::assertArrayHasKey('App\Service\SharedClass', $result->types->items);
+        self::assertSame(4, $result->types->items['App\Service\SharedClass']->total);
+        self::assertSame(4, $result->types->items['App\Service\SharedClass']->typed);
+        self::assertSame(1, $result->types->items['App\Service\SharedClass']->mixed);
+    }
+
+    public function testThrowsWhenPhpFileIsUnreadable(): void
+    {
+        $file = $this->tempDir . '/src/Unreadable.php';
+        file_put_contents($file, "<?php\nreturn 1;\n");
+        chmod($file, 0o000);
+
+        if (@file_get_contents($file) !== false) {
+            chmod($file, 0o644);
+            self::markTestSkipped('Current user can read chmod 0000 files.');
+        }
+
+        try {
+            $this->expectException(RuntimeException::class);
+            $this->expectExceptionMessage('Failed to read PHP source file');
+            $this->createAnalyzer()->analyze([$file]);
+        } finally {
+            @chmod($file, 0o644);
+        }
+    }
 }

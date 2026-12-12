@@ -221,5 +221,18 @@ final class QualitySerializerTest extends TestCase
         self::assertStringContainsString('"items": {}', $json);
         self::assertArrayHasKey('duplication', $deserialized->extra);
         self::assertInstanceOf(stdClass::class, $deserialized->extra['duplication']);
+
+        $emptyJson = $qualitySerializer->serializeSnapshot(new QualitySnapshot());
+        $emptyDeserialized = $qualitySerializer->deserializeSnapshot($emptyJson);
+        self::assertTrue($emptyDeserialized->isEmpty());
+    }
+
+    public function testThrowsWhenJsonDoesNotDecodeToObject(): void
+    {
+        $serializer = QualitySerializer::createDefault();
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Quality note JSON must decode to an object.');
+        $serializer->deserializeSnapshot('[1, 2, 3]');
     }
 }

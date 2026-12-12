@@ -16,13 +16,13 @@ final readonly class CloverParser
 {
     public function parseFile(string $cloverFilePath, ?string $workspaceRoot = null): CoverageSummary
     {
-        if (!is_file($cloverFilePath) || !is_readable($cloverFilePath)) {
+        if (!is_file($cloverFilePath)) {
             throw new InvalidArgumentException(sprintf('Clover XML file "%s" does not exist or is not readable.', $cloverFilePath));
         }
 
-        $contents = file_get_contents($cloverFilePath);
+        $contents = @file_get_contents($cloverFilePath);
         if ($contents === false) {
-            throw new InvalidArgumentException(sprintf('Failed to read Clover XML file "%s".', $cloverFilePath));
+            throw new InvalidArgumentException(sprintf('Clover XML file "%s" does not exist or is not readable.', $cloverFilePath));
         }
 
         return $this->parseXml($contents, $workspaceRoot);

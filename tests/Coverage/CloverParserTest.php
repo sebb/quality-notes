@@ -391,4 +391,26 @@ final class CloverParserTest extends TestCase
         self::assertArrayHasKey('src/script.php', $summary->items);
         self::assertArrayHasKey('src/Multi.php', $summary->items);
     }
+
+    public function testThrowsForUnreadableFile(): void
+    {
+        $tempFile = sys_get_temp_dir() . '/clover-unreadable-' . bin2hex(random_bytes(4)) . '.xml';
+        file_put_contents($tempFile, '<coverage><project><metrics statements="0" coveredstatements="0"/></project></coverage>');
+        chmod($tempFile, 0o000);
+
+        if (@file_get_contents($tempFile) !== false) {
+            @chmod($tempFile, 0o644);
+            @unlink($tempFile);
+            self::markTestSkipped('Current user can read chmod 0000 files.');
+        }
+
+        try {
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage('does not exist or is not readable');
+            (new CloverParser())->parseFile($tempFile);
+        } finally {
+            @chmod($tempFile, 0o644);
+            @unlink($tempFile);
+        }
+    }
 }

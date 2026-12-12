@@ -128,7 +128,7 @@ final readonly class SourceAnalyzer
 
     private function readFile(string $filePath): string
     {
-        $code = file_get_contents($filePath);
+        $code = @file_get_contents($filePath);
         if ($code === false) {
             throw new RuntimeException(sprintf('Failed to read PHP source file "%s".', $filePath));
         }

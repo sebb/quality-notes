@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace Sebb\QualityNotes\Tests\Analysis;
 
+use PhpParser\Node\Expr\Variable;
+use PhpParser\Node\Identifier;
+use PhpParser\Node\Param;
+use PhpParser\Node\PropertyHook;
 use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
 use PhpParser\ParserFactory;
 use PHPUnit\Framework\TestCase;
 use Sebb\QualityNotes\Analysis\TypeCoverageCalculator;
@@ -269,5 +274,24 @@ final class TypeCoverageCalculatorTest extends TestCase
         self::assertSame(0, $metrics->returns->typed);
         self::assertSame(1, $metrics->returns->total);
         self::assertSame(0, $metrics->returns->mixed);
+    }
+
+    public function testHandlesStandalonePropertyHookWithoutEnclosingProperty(): void
+    {
+        $visitor = (new TypeCoverageCalculator(new NodeFinder()))->createVisitor();
+        $traverser = new NodeTraverser();
+        $traverser->addVisitor($visitor);
+
+        $hook = new PropertyHook(
+            name: new Identifier('set'),
+            body: [],
+            subNodes: ['params' => [new Param(new Variable('value'))]],
+        );
+        $traverser->traverse([$hook]);
+
+        $metrics = $visitor->toMetrics();
+        self::assertSame(0, $metrics->params->typed);
+        self::assertSame(1, $metrics->params->total);
+        self::assertSame(0, $metrics->returns->total);
     }
 }
