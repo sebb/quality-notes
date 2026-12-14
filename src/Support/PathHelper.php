@@ -60,30 +60,40 @@ final readonly class PathHelper
         $normalized = self::normalizePath($path);
 
         foreach ($workspaceRoots as $root) {
-            $normalizedRoot = rtrim(self::normalizePath($root), '/');
-            if ($normalizedRoot === '') {
-                if (str_starts_with($normalized, '/')) {
-                    $stripped = ltrim($normalized, '/');
-
-                    return $stripped !== '' ? $stripped : '.';
-                }
-
-                continue;
-            }
-
-            if ($normalized === $normalizedRoot) {
-                return '.';
-            }
-
-            $prefix = $normalizedRoot . '/';
-            if (str_starts_with($normalized, $prefix)) {
-                $stripped = substr($normalized, strlen($prefix));
-
-                return $stripped !== '' ? $stripped : '.';
+            $stripped = self::stripMatchingRoot($normalized, $root);
+            if ($stripped !== null) {
+                return $stripped;
             }
         }
 
         return $normalized;
+    }
+
+    private static function stripMatchingRoot(string $normalizedPath, string $root): ?string
+    {
+        $normalizedRoot = rtrim(self::normalizePath($root), '/');
+
+        if ($normalizedRoot === '') {
+            return str_starts_with($normalizedPath, '/')
+                ? self::relativeOrDot(ltrim($normalizedPath, '/'))
+                : null;
+        }
+
+        if ($normalizedPath === $normalizedRoot) {
+            return '.';
+        }
+
+        $prefix = $normalizedRoot . '/';
+        if (!str_starts_with($normalizedPath, $prefix)) {
+            return null;
+        }
+
+        return self::relativeOrDot(substr($normalizedPath, strlen($prefix)));
+    }
+
+    private static function relativeOrDot(string $path): string
+    {
+        return $path !== '' ? $path : '.';
     }
 
     /**
