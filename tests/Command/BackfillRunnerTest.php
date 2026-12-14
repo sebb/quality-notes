@@ -165,7 +165,6 @@ final class BackfillRunnerTest extends TestCase
                     new CyclomaticComplexityCalculator(),
                     new CognitiveComplexityCalculator(),
                     new TypeCoverageCalculator($nodeFinder),
-                    $nodeFinder,
                     (new ParserFactory())->createForNewestSupportedVersion(),
                 ),
                 $debtCollector,

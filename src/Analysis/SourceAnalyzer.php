@@ -7,7 +7,6 @@ namespace Sebb\QualityNotes\Analysis;
 use InvalidArgumentException;
 use PhpParser\Error;
 use PhpParser\Node\Stmt;
-use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\Parser;
@@ -31,12 +30,10 @@ final readonly class SourceAnalyzer
         private CyclomaticComplexityCalculator $cyclomaticCalculator,
         private CognitiveComplexityCalculator $cognitiveCalculator,
         private TypeCoverageCalculator $typeCoverageCalculator,
-        NodeFinder $nodeFinder,
         private Parser $parser,
         ?PhpFileCollector $fileCollector = null,
         ?NclocCounter $nclocCounter = null,
     ) {
-        unset($nodeFinder);
         $this->fileCollector = $fileCollector ?? new PhpFileCollector();
         $this->nclocCounter = $nclocCounter ?? new NclocCounter();
     }

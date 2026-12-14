@@ -68,7 +68,6 @@ final class SourceAnalyzerTest extends TestCase
             new CyclomaticComplexityCalculator(),
             new CognitiveComplexityCalculator(),
             new TypeCoverageCalculator($nodeFinder),
-            $nodeFinder,
             $parser ?? (new ParserFactory())->createForNewestSupportedVersion(),
         );
     }

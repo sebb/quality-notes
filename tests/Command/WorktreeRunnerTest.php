@@ -144,7 +144,6 @@ final class WorktreeRunnerTest extends TestCase
                 new CyclomaticComplexityCalculator(),
                 new CognitiveComplexityCalculator(),
                 new TypeCoverageCalculator($nodeFinder),
-                $nodeFinder,
                 (new ParserFactory())->createForNewestSupportedVersion(),
             ),
             new BaselineDebtCollector([
