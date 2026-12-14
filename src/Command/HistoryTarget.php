@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Sebb\QualityNotes\Command;
 
 use InvalidArgumentException;
-use Sebb\QualityNotes\Command\Input\HistoryTargetInput;
 
 final readonly class HistoryTarget
 {
@@ -15,11 +14,6 @@ final readonly class HistoryTarget
         public string $revisionRange,
         public ?int $limit,
     ) {
-    }
-
-    public static function fromInput(HistoryTargetInput $input): self
-    {
-        return self::resolve($input->range, $input->branch, $input->limit);
     }
 
     public static function resolve(?string $range, ?string $branch, ?int $limit): self

@@ -34,7 +34,7 @@ final readonly class HistoryCommand
     ): int {
         return $this->io->run($output, function () use ($output, $targetInput, $gitNotes): int {
             $runtime = $this->runtimeFactory->createForHistory($gitNotes);
-            $target = HistoryTarget::fromInput($targetInput);
+            $target = $targetInput->toHistoryTarget();
 
             if ($gitNotes->fetch) {
                 $runtime->storage->fetchNotes($runtime->ref, $runtime->remote);

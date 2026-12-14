@@ -72,7 +72,7 @@ final readonly class BackfillCommand
             $runCoverage = (!$runAst && !$runDebt) || $command !== null;
             $coverageCommand = $command ?? BackfillRunner::DEFAULT_COVERAGE_COMMAND;
 
-            $target = HistoryTarget::fromInput($targetInput);
+            $target = $targetInput->toHistoryTarget();
             $normalizedSources = $runAst ? $this->targetSelector->normalizeSourcePaths($effectiveSource, $repositoryRoot) : [];
 
             if ($gitNotes->fetch) {

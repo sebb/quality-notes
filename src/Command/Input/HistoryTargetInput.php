@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sebb\QualityNotes\Command\Input;
 
+use Sebb\QualityNotes\Command\HistoryTarget;
 use Symfony\Component\Console\Attribute\Argument;
 use Symfony\Component\Console\Attribute\Option;
 
@@ -17,5 +18,10 @@ final readonly class HistoryTargetInput
         #[Option(description: 'Branch or commit reference to inspect (defaults to "HEAD"; cannot be combined with the range argument)', shortcut: 'b')]
         public ?string $branch = null,
     ) {
+    }
+
+    public function toHistoryTarget(): HistoryTarget
+    {
+        return HistoryTarget::resolve($this->range, $this->branch, $this->limit);
     }
 }

@@ -17,21 +17,21 @@ final class CommandInputTest extends TestCase
 {
     public function testHistoryTargetInputMapsDefaultAndExplicitValuesToHistoryTarget(): void
     {
-        $defaultTarget = HistoryTarget::fromInput(new HistoryTargetInput());
+        $defaultTarget = (new HistoryTargetInput())->toHistoryTarget();
         self::assertSame('HEAD', $defaultTarget->revisionRange);
         self::assertSame(HistoryTarget::DEFAULT_LIMIT, $defaultTarget->limit);
 
-        $branchTarget = HistoryTarget::fromInput(new HistoryTargetInput(limit: 0, branch: 'main'));
+        $branchTarget = (new HistoryTargetInput(limit: 0, branch: 'main'))->toHistoryTarget();
         self::assertSame('main', $branchTarget->revisionRange);
         self::assertSame(1, $branchTarget->limit);
 
-        $rangeTarget = HistoryTarget::fromInput(new HistoryTargetInput(range: 'v1.0.0..v2.0.0'));
+        $rangeTarget = (new HistoryTargetInput(range: 'v1.0.0..v2.0.0'))->toHistoryTarget();
         self::assertSame('v1.0.0..v2.0.0', $rangeTarget->revisionRange);
         self::assertNull($rangeTarget->limit);
 
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('Cannot specify both a commit range argument and the --branch option.');
-        HistoryTarget::fromInput(new HistoryTargetInput(range: 'main..HEAD', branch: 'main'));
+        (new HistoryTargetInput(range: 'main..HEAD', branch: 'main'))->toHistoryTarget();
     }
 
     public function testQualityGatesInputConvertsAllThresholdsToQualityGates(): void
