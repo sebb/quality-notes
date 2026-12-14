@@ -58,20 +58,22 @@ final class GitProcessRunner
 
         $candidates = [];
 
-        if ($remoteAuth->authorizationHeader !== '') {
-            $candidates[] = $remoteAuth->authorizationHeader;
+        $authorizationHeader = $remoteAuth->getAuthorizationHeader();
+        if ($authorizationHeader !== '') {
+            $candidates[] = $authorizationHeader;
 
-            $parts = preg_split('/\s+/', trim($remoteAuth->authorizationHeader), 2);
+            $parts = preg_split('/\s+/', trim($authorizationHeader), 2);
             if (is_array($parts) && count($parts) === 2 && $parts[1] !== '') {
                 $candidates[] = $parts[1];
             }
         }
 
-        if ($remoteAuth->secretToRedact !== '') {
-            $candidates[] = $remoteAuth->secretToRedact;
-            $candidates[] = rawurlencode($remoteAuth->secretToRedact);
-            $candidates[] = urlencode($remoteAuth->secretToRedact);
-            $candidates[] = base64_encode($remoteAuth->secretToRedact);
+        $secret = $remoteAuth->getSecretToRedact();
+        if ($secret !== '') {
+            $candidates[] = $secret;
+            $candidates[] = rawurlencode($secret);
+            $candidates[] = urlencode($secret);
+            $candidates[] = base64_encode($secret);
         }
 
         $candidates = array_values(array_unique($candidates));

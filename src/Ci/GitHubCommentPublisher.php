@@ -18,7 +18,8 @@ final readonly class GitHubCommentPublisher extends AbstractCommentPublisher
             throw new RuntimeException('Missing GitHub Actions context (GITHUB_REPOSITORY or pull request number) required to post a PR comment.');
         }
 
-        if ($context->commentToken === null || $context->commentToken === '') {
+        $commentToken = $context->getCommentToken();
+        if ($commentToken === null || $commentToken === '') {
             throw new RuntimeException('Missing GitHub token required to post or update pull request comments.');
         }
 
@@ -28,7 +29,7 @@ final readonly class GitHubCommentPublisher extends AbstractCommentPublisher
     protected function buildAuthHeaders(CiContext $context): array
     {
         return [
-            'Authorization' => 'Bearer ' . (string) $context->commentToken,
+            'Authorization' => 'Bearer ' . (string) $context->getCommentToken(),
             'Accept' => 'application/vnd.github+json',
             'X-GitHub-Api-Version' => '2022-11-28',
             'User-Agent' => 'quality-notes',

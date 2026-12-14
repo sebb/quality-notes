@@ -309,12 +309,13 @@ final class CommentPublisherTest extends TestCase
         $httpMaxPages = $this->createFakeCiHttpClient([
             new MockResponse('{"id":99}', ['http_code' => 200]),
             ...$maxPageResponses,
-            new MockResponse('{"id":100}', ['http_code' => 201]),
         ], $calls);
-        self::assertSame(
-            CommentAction::Created,
-            $this->gitLabPublisher($httpMaxPages)->publish($this->gitLabContext(), 'report'),
-        );
+        try {
+            $this->gitLabPublisher($httpMaxPages)->publish($this->gitLabContext(), 'report');
+            self::fail('Expected page-budget exhaustion to fail closed instead of creating a duplicate comment.');
+        } catch (RuntimeException $e) {
+            self::assertStringContainsString('Stopped scanning for the existing sticky comment after 100 pages', $e->getMessage());
+        }
 
         $httpPutFail = $this->createFakeCiHttpClient([
             new MockResponse('{"id":99}', ['http_code' => 200]),

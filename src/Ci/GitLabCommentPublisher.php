@@ -19,7 +19,8 @@ final readonly class GitLabCommentPublisher extends AbstractCommentPublisher
             throw new RuntimeException('Missing GitLab CI context (CI_API_V4_URL, CI_PROJECT_ID, or CI_MERGE_REQUEST_IID) required to post an MR comment.');
         }
 
-        if ($context->commentToken === null || $context->commentToken === '') {
+        $commentToken = $context->getCommentToken();
+        if ($commentToken === null || $commentToken === '') {
             throw new RuntimeException('Missing GITLAB_TOKEN with api scope required to post or update Merge Request comments.');
         }
     }
@@ -27,7 +28,7 @@ final readonly class GitLabCommentPublisher extends AbstractCommentPublisher
     protected function buildAuthHeaders(CiContext $context): array
     {
         return [
-            'PRIVATE-TOKEN' => (string) $context->commentToken,
+            'PRIVATE-TOKEN' => (string) $context->getCommentToken(),
             'Accept' => 'application/json',
         ];
     }

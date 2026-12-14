@@ -9,7 +9,7 @@ use Sebb\QualityNotes\Git\GitRemoteAuth;
 
 final class GitRemoteAuthTest extends TestCase
 {
-    public function testDebugInfoMasksSecretsAndPreservesEmptyStrings(): void
+    public function testSecretsNeverAppearInAnyDumpFormatButStayReadableThroughGetters(): void
     {
         $auth = new GitRemoteAuth(
             remoteUrl: 'https://gitlab.example.com/group/project.git',
@@ -17,31 +17,23 @@ final class GitRemoteAuthTest extends TestCase
             secretToRedact: 'glpat-super-secret-token',
         );
 
-        $debugInfo = $auth->__debugInfo();
-        self::assertSame([
-            'remoteUrl' => 'https://gitlab.example.com/group/project.git',
-            'authorizationHeader' => '***',
-            'secretToRedact' => '***',
-        ], $debugInfo);
-
-        $printed = print_r($auth, true);
-        self::assertStringNotContainsString('glpat-super-secret-token', $printed);
-        self::assertStringNotContainsString('Bearer', $printed);
-
-        $exported = var_export($auth, true);
-        self::assertStringContainsString('https://gitlab.example.com/group/project.git', $exported);
+        self::assertSame('Bearer glpat-super-secret-token', $auth->getAuthorizationHeader());
+        self::assertSame('glpat-super-secret-token', $auth->getSecretToRedact());
 
         ob_start();
         var_dump($auth);
-        $dumped = (string) ob_get_clean();
-        self::assertStringNotContainsString('glpat-super-secret-token', $dumped);
+        $dumps = [
+            print_r($auth, true),
+            var_export($auth, true),
+            json_encode($auth, JSON_THROW_ON_ERROR),
+            (string) ob_get_clean(),
+        ];
 
-        $emptyAuth = new GitRemoteAuth('https://example.com/repo.git', '', '');
-        self::assertSame([
-            'remoteUrl' => 'https://example.com/repo.git',
-            'authorizationHeader' => '',
-            'secretToRedact' => '',
-        ], $emptyAuth->__debugInfo());
+        foreach ($dumps as $dumped) {
+            self::assertStringContainsString('gitlab.example.com', $dumped);
+            self::assertStringNotContainsString('glpat-super-secret-token', $dumped);
+            self::assertStringNotContainsString('Bearer', $dumped);
+        }
     }
 
     public function testToGitEnvAppendsToBaseEnvConfigCount(): void

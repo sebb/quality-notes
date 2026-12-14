@@ -7,9 +7,15 @@ namespace Sebb\QualityNotes\Ci;
 use Sebb\QualityNotes\Git\GitAuthor;
 use Sebb\QualityNotes\Git\GitRemoteAuth;
 use SensitiveParameter;
+use SensitiveParameterValue;
 
 final readonly class CiContext
 {
+    // Tokens live inside SensitiveParameterValue so that var_dump(), print_r(),
+    // var_export() and json_encode() can never reveal them; read them through the getters.
+    private ?SensitiveParameterValue $commentToken;
+    private ?SensitiveParameterValue $gitPushToken;
+
     public function __construct(
         public CiProvider $provider,
         public string $baseBranch,
@@ -18,35 +24,32 @@ final readonly class CiContext
         public ?string $apiBaseUrl = null,
         public ?string $repositoryId = null,
         #[SensitiveParameter]
-        public ?string $commentToken = null,
+        ?string $commentToken = null,
         #[SensitiveParameter]
-        public ?string $gitPushToken = null,
+        ?string $gitPushToken = null,
         public ?string $gitProjectUrl = null,
         public ?string $stepSummaryPath = null,
         public ?string $runUrl = null,
         public ?GitAuthor $fallbackAuthor = null,
     ) {
+        $this->commentToken = $commentToken === null ? null : new SensitiveParameterValue($commentToken);
+        $this->gitPushToken = $gitPushToken === null ? null : new SensitiveParameterValue($gitPushToken);
     }
 
-    /**
-     * @return array<string, mixed>
-     */
-    public function __debugInfo(): array
+    public function getCommentToken(): ?string
     {
-        return [
-            'provider' => $this->provider,
-            'baseBranch' => $this->baseBranch,
-            'isDefaultBranchPush' => $this->isDefaultBranchPush,
-            'pullRequestId' => $this->pullRequestId,
-            'apiBaseUrl' => $this->apiBaseUrl,
-            'repositoryId' => $this->repositoryId,
-            'commentToken' => $this->commentToken === null ? null : ($this->commentToken !== '' ? '***' : ''),
-            'gitPushToken' => $this->gitPushToken === null ? null : ($this->gitPushToken !== '' ? '***' : ''),
-            'gitProjectUrl' => $this->gitProjectUrl,
-            'stepSummaryPath' => $this->stepSummaryPath,
-            'runUrl' => $this->runUrl,
-            'fallbackAuthor' => $this->fallbackAuthor,
-        ];
+        /** @var ?string $value */
+        $value = $this->commentToken?->getValue();
+
+        return $value;
+    }
+
+    public function getGitPushToken(): ?string
+    {
+        /** @var ?string $value */
+        $value = $this->gitPushToken?->getValue();
+
+        return $value;
     }
 
     public function buildGitRemoteAuth(?string $existingRemoteUrl): ?GitRemoteAuth

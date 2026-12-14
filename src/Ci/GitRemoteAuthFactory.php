@@ -10,7 +10,8 @@ final readonly class GitRemoteAuthFactory
 {
     public function createFromCiContext(CiContext $context, ?string $existingRemoteUrl): ?GitRemoteAuth
     {
-        if ($context->provider !== CiProvider::GitLab || $context->gitPushToken === null || $context->gitPushToken === '') {
+        $pushToken = $context->getGitPushToken();
+        if ($context->provider !== CiProvider::GitLab || $pushToken === null || $pushToken === '') {
             return null;
         }
 
@@ -35,8 +36,8 @@ final readonly class GitRemoteAuthFactory
 
         return new GitRemoteAuth(
             remoteUrl: $cleanUrl,
-            authorizationHeader: 'Basic ' . base64_encode('gitlab-ci-token:' . $context->gitPushToken),
-            secretToRedact: $context->gitPushToken,
+            authorizationHeader: 'Basic ' . base64_encode('gitlab-ci-token:' . $pushToken),
+            secretToRedact: $pushToken,
         );
     }
 

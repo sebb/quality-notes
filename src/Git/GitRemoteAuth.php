@@ -5,28 +5,40 @@ declare(strict_types=1);
 namespace Sebb\QualityNotes\Git;
 
 use SensitiveParameter;
+use SensitiveParameterValue;
 
 final readonly class GitRemoteAuth
 {
+    // Secrets live inside SensitiveParameterValue so that var_dump(), print_r(),
+    // var_export() and json_encode() can never reveal them; read them through the getters.
+    private SensitiveParameterValue $authorizationHeader;
+    private SensitiveParameterValue $secretToRedact;
+
     public function __construct(
         public string $remoteUrl,
         #[SensitiveParameter]
-        public string $authorizationHeader,
+        string $authorizationHeader,
         #[SensitiveParameter]
-        public string $secretToRedact,
+        string $secretToRedact,
     ) {
+        $this->authorizationHeader = new SensitiveParameterValue($authorizationHeader);
+        $this->secretToRedact = new SensitiveParameterValue($secretToRedact);
     }
 
-    /**
-     * @return array<string, string>
-     */
-    public function __debugInfo(): array
+    public function getAuthorizationHeader(): string
     {
-        return [
-            'remoteUrl' => $this->remoteUrl,
-            'authorizationHeader' => $this->authorizationHeader !== '' ? '***' : '',
-            'secretToRedact' => $this->secretToRedact !== '' ? '***' : '',
-        ];
+        /** @var string $value */
+        $value = $this->authorizationHeader->getValue();
+
+        return $value;
+    }
+
+    public function getSecretToRedact(): string
+    {
+        /** @var string $value */
+        $value = $this->secretToRedact->getValue();
+
+        return $value;
     }
 
     /**
@@ -56,7 +68,7 @@ final readonly class GitRemoteAuth
         return [
             'GIT_CONFIG_COUNT' => (string) ($existingCount + 1),
             sprintf('GIT_CONFIG_KEY_%d', $existingCount) => sprintf('http.%s.extraHeader', $this->remoteUrl),
-            sprintf('GIT_CONFIG_VALUE_%d', $existingCount) => 'Authorization: ' . $this->authorizationHeader,
+            sprintf('GIT_CONFIG_VALUE_%d', $existingCount) => 'Authorization: ' . $this->getAuthorizationHeader(),
         ];
     }
 }

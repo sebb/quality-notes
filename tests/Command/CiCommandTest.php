@@ -1078,7 +1078,7 @@ SH;
         } catch (RuntimeException $e) {
             self::assertStringNotContainsString($secret, $e->getMessage());
             self::assertStringNotContainsString($encodedSecret, $e->getMessage());
-            self::assertStringNotContainsString($remoteAuth->authorizationHeader, $e->getMessage());
+            self::assertStringNotContainsString($remoteAuth->getAuthorizationHeader(), $e->getMessage());
             self::assertStringContainsString('***', $e->getMessage());
         }
 
@@ -1088,7 +1088,7 @@ SH;
         } catch (RuntimeException $e) {
             self::assertStringNotContainsString($secret, $e->getMessage());
             self::assertStringNotContainsString($encodedSecret, $e->getMessage());
-            self::assertStringNotContainsString($remoteAuth->authorizationHeader, $e->getMessage());
+            self::assertStringNotContainsString($remoteAuth->getAuthorizationHeader(), $e->getMessage());
             self::assertStringContainsString('***', $e->getMessage());
         }
     }

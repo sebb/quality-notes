@@ -100,6 +100,65 @@ final class GitWorktreeManagerTest extends TestCase
         self::assertDirectoryExists('/');
     }
 
+    public function testDeleteDirectoryRecursivelyRefusesDotSegmentAliasesAndSymlinkDotTraversal(): void
+    {
+        $tempRoot = sys_get_temp_dir() . '/quality-notes-wt-dots-' . bin2hex(random_bytes(4));
+        mkdir($tempRoot . '/sub', 0777, true);
+        file_put_contents($tempRoot . '/sub/inner.txt', 'inner');
+        file_put_contents($tempRoot . '/top.txt', 'top');
+
+        $targetDir = $tempRoot . '/target-dir';
+        mkdir($targetDir, 0777, true);
+        file_put_contents($targetDir . '/keep.txt', 'keep');
+        symlink($targetDir, $tempRoot . '/link');
+
+        $manager = new GitWorktreeManager(new GitProcessRunner());
+
+        try {
+            // "<root>/sub/.." resolves to <root>: must be refused, not walked.
+            $manager->deleteDirectoryRecursively($tempRoot . '/sub/..');
+            $manager->deleteDirectoryRecursively($tempRoot . '/sub/../');
+            $manager->deleteDirectoryRecursively($tempRoot . '/./');
+            $manager->deleteDirectoryRecursively($tempRoot . '/sub\\..');
+            // "link/." defeats is_link() but would still be followed as a directory.
+            $manager->deleteDirectoryRecursively($tempRoot . '/link/.');
+            $manager->deleteDirectoryRecursively('/tmp/..');
+            $manager->deleteDirectoryRecursively('/./');
+
+            self::assertFileExists($tempRoot . '/sub/inner.txt');
+            self::assertFileExists($tempRoot . '/top.txt');
+            self::assertFileExists($targetDir . '/keep.txt');
+            self::assertTrue(is_link($tempRoot . '/link'));
+            self::assertDirectoryExists('/tmp');
+        } finally {
+            $manager->deleteDirectoryRecursively($tempRoot);
+        }
+
+        self::assertDirectoryDoesNotExist($tempRoot);
+    }
+
+    public function testDeleteDirectoryRecursivelyDoesNotTrimWhitespaceBearingPaths(): void
+    {
+        $tempRoot = sys_get_temp_dir() . '/quality-notes-wt-ws-' . bin2hex(random_bytes(4));
+        $plainDir = $tempRoot . '/ws';
+        $paddedDir = $tempRoot . '/ws ';
+        mkdir($plainDir, 0777, true);
+        mkdir($paddedDir, 0777, true);
+        file_put_contents($plainDir . '/plain.txt', 'plain');
+        file_put_contents($paddedDir . '/padded.txt', 'padded');
+
+        $manager = new GitWorktreeManager(new GitProcessRunner());
+
+        try {
+            $manager->deleteDirectoryRecursively($paddedDir);
+
+            self::assertDirectoryDoesNotExist($paddedDir);
+            self::assertFileExists($plainDir . '/plain.txt');
+        } finally {
+            $manager->deleteDirectoryRecursively($tempRoot);
+        }
+    }
+
     public function testDeleteDirectoryRecursivelyHandlesSymlinksAndNonDirectoryPaths(): void
     {
         $tempRoot = sys_get_temp_dir() . '/quality-notes-wt-edge-' . bin2hex(random_bytes(4));

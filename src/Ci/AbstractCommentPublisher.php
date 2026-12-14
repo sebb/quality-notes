@@ -122,6 +122,13 @@ abstract readonly class AbstractCommentPublisher implements CommentPublisherInte
             $nextUrl = $nextPageUrlResolver($response, $page);
         }
 
+        // The page budget ran out while the server still advertised another page (or a
+        // cyclic next-link kept us looping): the sticky comment may exist beyond what we
+        // scanned, so fail closed rather than reporting "not found" and posting a duplicate.
+        if ($nextUrl !== null) {
+            throw new RuntimeException(sprintf('Stopped scanning for the existing sticky comment after %d pages; refusing to post a possible duplicate.', self::MAX_PAGES));
+        }
+
         return null;
     }
 }
