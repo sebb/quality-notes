@@ -67,40 +67,70 @@ final readonly class CommentBodyFormatter
         foreach (explode("\n", $markdown) as $line) {
             $normalizedLine = rtrim($line, "\r");
 
-            if ($openFence === null) {
-                if (preg_match('/^ {0,3}(`{3,}|~{3,})(.*)$/', $normalizedLine, $matches) === 1) {
-                    $fence = $matches[1];
-                    $infoString = $matches[2];
-                    $fenceChar = $fence[0];
-                    if ($fenceChar === '~' || !str_contains($infoString, '`')) {
-                        $openFence = ['char' => $fenceChar, 'length' => strlen($fence)];
-
-                        continue;
-                    }
-                }
-
-                $openMatches = preg_match_all('/<details\b[^>]*>/i', $normalizedLine);
-                if (is_int($openMatches)) {
-                    $openDetails += $openMatches;
-                }
-
-                $closeMatches = preg_match_all('/<\/details>/i', $normalizedLine);
-                if (is_int($closeMatches)) {
-                    $closeDetails += $closeMatches;
+            if ($openFence !== null) {
+                if ($this->isClosingFence($normalizedLine, $openFence)) {
+                    $openFence = null;
                 }
 
                 continue;
             }
 
-            $closePattern = sprintf('/^ {0,3}%s{%d,}[ \t]*$/', preg_quote($openFence['char'], '/'), $openFence['length']);
-            if (preg_match($closePattern, $normalizedLine) === 1) {
-                $openFence = null;
+            $openFence = $this->matchOpeningFence($normalizedLine);
+            if ($openFence !== null) {
+                continue;
             }
+
+            $openDetails += $this->countMatches($normalizedLine, '/<details\b[^>]*>/i');
+            $closeDetails += $this->countMatches($normalizedLine, '#</details>#i');
         }
 
+        return $this->composeClosingTags($openFence, $openDetails, $closeDetails);
+    }
+
+    /**
+     * @return array{char: string, length: int}|null
+     */
+    private function matchOpeningFence(string $line): ?array
+    {
+        if (preg_match('/^ {0,3}(`{3,}|~{3,})(.*)$/', $line, $matches) !== 1) {
+            return null;
+        }
+
+        $fence = $matches[1];
+        $infoString = $matches[2];
+        $fenceChar = $fence[0];
+        if ($fenceChar !== '~' && str_contains($infoString, '`')) {
+            return null;
+        }
+
+        return ['char' => $fenceChar, 'length' => strlen($fence)];
+    }
+
+    /**
+     * @param array{char: string, length: int} $fence
+     */
+    private function isClosingFence(string $line, array $fence): bool
+    {
+        $closePattern = sprintf('/^ {0,3}%s{%d,}[ \t]*$/', preg_quote($fence['char'], '/'), $fence['length']);
+
+        return preg_match($closePattern, $line) === 1;
+    }
+
+    private function countMatches(string $line, string $pattern): int
+    {
+        $matches = preg_match_all($pattern, $line);
+
+        return is_int($matches) ? $matches : 0;
+    }
+
+    /**
+     * @param array{char: string, length: int}|null $fence
+     */
+    private function composeClosingTags(?array $fence, int $openDetails, int $closeDetails): string
+    {
         $closing = '';
-        if ($openFence !== null) {
-            $closing .= "\n" . str_repeat($openFence['char'], $openFence['length']);
+        if ($fence !== null) {
+            $closing .= "\n" . str_repeat($fence['char'], $fence['length']);
         }
 
         if ($openDetails > $closeDetails) {

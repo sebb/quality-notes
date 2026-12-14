@@ -169,40 +169,64 @@ final readonly class CiHttpClient
             return 'https:' . $location;
         }
 
-        $parts = parse_url($baseUrl);
-        $host = is_array($parts) ? ($parts['host'] ?? '') : '';
-        $port = is_array($parts) && isset($parts['port']) ? ':' . $parts['port'] : '';
-        $basePath = is_array($parts) && isset($parts['path']) && $parts['path'] !== '' ? $parts['path'] : '/';
-        $baseQuery = is_array($parts) ? ($parts['query'] ?? null) : null;
+        $base = $this->splitBaseUrl($baseUrl);
 
         if (str_starts_with($location, '#')) {
-            return sprintf(
-                'https://%s%s%s%s%s',
-                $host,
-                $port,
-                $basePath,
-                $baseQuery !== null ? '?' . $baseQuery : '',
-                $location,
-            );
+            return $this->assembleUrl($base, $base['path'], $this->queryPrefix($base['query']) . $location);
         }
 
         if (str_starts_with($location, '?')) {
-            return sprintf('https://%s%s%s%s', $host, $port, $basePath, $location);
+            return $this->assembleUrl($base, $base['path'], $location);
         }
 
-        $suffixPos = strcspn($location, '?#');
-        $refPath = substr($location, 0, $suffixPos);
-        $suffix = substr($location, $suffixPos);
+        $suffixPosition = strcspn($location, '?#');
 
+        return $this->assembleUrl(
+            $base,
+            $this->resolveReferencePath($base['path'], substr($location, 0, $suffixPosition)),
+            substr($location, $suffixPosition),
+        );
+    }
+
+    /**
+     * @return array{authority: string, path: string, query: string|null}
+     */
+    private function splitBaseUrl(string $baseUrl): array
+    {
+        $parts = parse_url($baseUrl);
+        $host = is_array($parts) ? ($parts['host'] ?? '') : '';
+        $port = is_array($parts) && isset($parts['port']) ? ':' . $parts['port'] : '';
+
+        return [
+            'authority' => $host . $port,
+            'path' => is_array($parts) && isset($parts['path']) && $parts['path'] !== '' ? $parts['path'] : '/',
+            'query' => is_array($parts) ? ($parts['query'] ?? null) : null,
+        ];
+    }
+
+    /**
+     * @param array{authority: string, path: string, query: string|null} $base
+     */
+    private function assembleUrl(array $base, string $path, string $suffix): string
+    {
+        return sprintf('https://%s%s%s', $base['authority'], $path, $suffix);
+    }
+
+    private function queryPrefix(?string $query): string
+    {
+        return $query !== null ? '?' . $query : '';
+    }
+
+    private function resolveReferencePath(string $basePath, string $refPath): string
+    {
         if (str_starts_with($refPath, '/')) {
-            $targetPath = $this->removeDotSegments($refPath);
-        } else {
-            $lastSlash = strrpos($basePath, '/');
-            $baseDir = $lastSlash === false ? '/' : substr($basePath, 0, $lastSlash + 1);
-            $targetPath = $this->removeDotSegments($baseDir . $refPath);
+            return $this->removeDotSegments($refPath);
         }
 
-        return sprintf('https://%s%s%s%s', $host, $port, $targetPath, $suffix);
+        $lastSlash = strrpos($basePath, '/');
+        $baseDir = $lastSlash === false ? '/' : substr($basePath, 0, $lastSlash + 1);
+
+        return $this->removeDotSegments($baseDir . $refPath);
     }
 
     private function removeDotSegments(string $path): string
@@ -211,31 +235,44 @@ final readonly class CiHttpClient
         $output = '';
 
         while ($input !== '') {
-            if (str_starts_with($input, '/./')) {
-                $input = '/' . substr($input, 3);
-            } elseif ($input === '/.') {
-                $input = '/';
-            } elseif (str_starts_with($input, '/../')) {
-                $input = '/' . substr($input, 4);
-                $lastSlash = strrpos($output, '/');
-                $output = $lastSlash === false ? '' : substr($output, 0, $lastSlash);
-            } elseif ($input === '/..') {
-                $input = '/';
-                $lastSlash = strrpos($output, '/');
-                $output = $lastSlash === false ? '' : substr($output, 0, $lastSlash);
-            } else {
-                $segmentStart = str_starts_with($input, '/') ? 1 : 0;
-                $nextSlash = strpos($input, '/', $segmentStart);
-                if ($nextSlash === false) {
-                    $output .= $input;
-                    $input = '';
-                } else {
-                    $output .= substr($input, 0, $nextSlash);
-                    $input = substr($input, $nextSlash);
-                }
-            }
+            [$input, $output] = $this->applyDotSegmentStep($input, $output);
         }
 
         return $output;
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private function applyDotSegmentStep(string $input, string $output): array
+    {
+        return match (true) {
+            str_starts_with($input, '/./') => ['/' . substr($input, 3), $output],
+            $input === '/.' => ['/', $output],
+            str_starts_with($input, '/../') => ['/' . substr($input, 4), $this->removeLastSegment($output)],
+            $input === '/..' => ['/', $this->removeLastSegment($output)],
+            default => $this->consumePathSegment($input, $output),
+        };
+    }
+
+    private function removeLastSegment(string $output): string
+    {
+        $lastSlash = strrpos($output, '/');
+
+        return $lastSlash === false ? '' : substr($output, 0, $lastSlash);
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private function consumePathSegment(string $input, string $output): array
+    {
+        $segmentStart = str_starts_with($input, '/') ? 1 : 0;
+        $nextSlash = strpos($input, '/', $segmentStart);
+        if ($nextSlash === false) {
+            return ['', $output . $input];
+        }
+
+        return [substr($input, $nextSlash), $output . substr($input, 0, $nextSlash)];
     }
 }
