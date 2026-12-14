@@ -56,6 +56,19 @@ final class PathHelperStripWorkspaceRootTest extends TestCase
         );
     }
 
+    public function testStripsUncWorkspaceRoots(): void
+    {
+        self::assertSame(
+            'src/Service/Alpha.php',
+            PathHelper::stripWorkspaceRoot('\\\\server\\share\\repo\\src\\Service\\Alpha.php', ['\\\\server\\share\\repo']),
+        );
+
+        self::assertSame(
+            'src/Service/Alpha.php',
+            PathHelper::stripWorkspaceRoot('//server/share/repo/src/Service/Alpha.php', ['\\\\server\\share\\repo']),
+        );
+    }
+
     public function testSupportsMultipleRootsAndFallsBackToNormalizedPath(): void
     {
         $roots = ['/var/folders/link/repo', '/private/var/folders/link/repo'];

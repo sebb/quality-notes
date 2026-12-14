@@ -157,6 +157,7 @@ final readonly class DeptracBaselineParser extends AbstractBaselineParser
         $trimmed = trim($originKey);
         $isFileToken = str_ends_with(strtolower($trimmed), '.php')
             || str_contains($trimmed, '/')
+            || str_starts_with($trimmed, '\\\\')
             || preg_match('/^[a-zA-Z]:[\/\\\\]/', $trimmed) === 1
             || str_starts_with($trimmed, '.\\')
             || str_starts_with($trimmed, '..\\');

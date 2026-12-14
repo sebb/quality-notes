@@ -196,6 +196,31 @@ final class DeptracBaselineParserTest extends TestCase
         ], $summary->items);
     }
 
+    public function testTreatsExtensionlessUncPathsAsFileTokens(): void
+    {
+        $baselinePath = $this->tempDir . '/deptrac-unc.yaml';
+        $yaml = <<<'YAML'
+            deptrac:
+              skip_violations:
+                '\\server\share\src\Bootstrap':
+                  - App\Kernel
+                '\\server\share\src\Bootstrap.php':
+                  - App\Config
+                '\\server\share\src\Deep\Worker':
+                  - App\Console
+            YAML;
+        file_put_contents($baselinePath, $yaml);
+
+        $summary = (new DeptracBaselineParser())->parseFile($baselinePath, '\\\\server\\share');
+
+        self::assertSame(3, $summary->total);
+        self::assertSame([
+            'src/Bootstrap' => 1,
+            'src/Bootstrap.php' => 1,
+            'src/Deep/Worker' => 1,
+        ], $summary->items);
+    }
+
     public function testRejectsOversizedBaselineFileAndContent(): void
     {
         $parser = new DeptracBaselineParser(maxFileBytes: 32);

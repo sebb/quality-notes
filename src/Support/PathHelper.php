@@ -8,7 +8,9 @@ final readonly class PathHelper
 {
     public static function isAbsolute(string $path): bool
     {
-        return str_starts_with($path, '/') || preg_match('/^[a-zA-Z]:[\/\\\\]/', $path) === 1;
+        return str_starts_with($path, '/')
+            || str_starts_with($path, '\\\\')
+            || preg_match('/^[a-zA-Z]:[\/\\\\]/', $path) === 1;
     }
 
     /**

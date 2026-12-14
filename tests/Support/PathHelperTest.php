@@ -14,8 +14,11 @@ final class PathHelperTest extends TestCase
         self::assertTrue(PathHelper::isAbsolute('/var/www/app'));
         self::assertTrue(PathHelper::isAbsolute('C:\\repo\\src'));
         self::assertTrue(PathHelper::isAbsolute('D:/repo/src'));
+        self::assertTrue(PathHelper::isAbsolute('\\\\server\\share\\src'));
+        self::assertTrue(PathHelper::isAbsolute('//server/share/src'));
         self::assertFalse(PathHelper::isAbsolute('src/Foo.php'));
         self::assertFalse(PathHelper::isAbsolute('./src/Foo.php'));
+        self::assertFalse(PathHelper::isAbsolute('\\App\\Foo'));
     }
 
     public function testNormalizePath(): void
