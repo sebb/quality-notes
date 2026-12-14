@@ -30,6 +30,24 @@ final class CommentPublisherTest extends TestCase
         self::assertNull($response->getHeader('X-Missing'));
         self::assertSame(['id' => 5], $response->decodeJson('test'));
 
+        $multiLineResponse = new HttpResponse(200, [
+            'Link' => [
+                '<https://api.github.com/p2>; rel="prev"',
+                '<https://api.github.com/p3>; rel="next"',
+            ],
+        ], '[]');
+        self::assertSame(
+            '<https://api.github.com/p2>; rel="prev", <https://api.github.com/p3>; rel="next"',
+            $multiLineResponse->getHeader('link'),
+        );
+        self::assertSame(
+            [
+                '<https://api.github.com/p2>; rel="prev"',
+                '<https://api.github.com/p3>; rel="next"',
+            ],
+            $multiLineResponse->getHeaders('LINK'),
+        );
+
         $emptyHeader = new HttpResponse(404, ['x-empty' => []], 'not json');
         self::assertFalse($emptyHeader->isSuccessful());
         self::assertNull($emptyHeader->getHeader('x-empty'));
@@ -54,11 +72,12 @@ final class CommentPublisherTest extends TestCase
 
         $formatted = $formatter->format(
             CommentPublisherInterface::MARKER,
-            "line one\nline two\nline three",
-            18,
+            "line one\nline two\nline three\nline four",
+            65,
             '_Truncated._',
         );
         self::assertSame("<!-- quality-notes-report -->\nline one\nline two\n_Truncated._\n", $formatted);
+        self::assertLessThanOrEqual(65, strlen($formatted));
 
         $multibyteReport = "<details>\n<summary>Stats</summary>\n\n" . str_repeat('€', 30) . "\n" . str_repeat('€', 30) . "\n</details>\n";
         $multibyteFormatted = $formatter->format(
@@ -67,9 +86,81 @@ final class CommentPublisherTest extends TestCase
             100,
             '_Truncated._',
         );
+        self::assertLessThanOrEqual(100, strlen($multibyteFormatted));
         self::assertTrue(mb_check_encoding($multibyteFormatted, 'UTF-8'));
         self::assertNotFalse(json_encode(['body' => $multibyteFormatted], JSON_THROW_ON_ERROR));
         self::assertStringContainsString("</details>\n_Truncated._\n", $multibyteFormatted);
+    }
+
+    public function testCommentBodyFormatterEnforcesTotalByteBudgetAndClosesUnclosedCodeFencesBeforeDetails(): void
+    {
+        $formatter = new CommentBodyFormatter();
+
+        $justOverBudgetReport = "alpha\nbeta\ngamma\ndelta\nepsilon\nzeta\neta\ntheta";
+        $budget = strlen($justOverBudgetReport) + 3;
+        $truncatedBecauseOfMarker = $formatter->format(
+            CommentPublisherInterface::MARKER,
+            $justOverBudgetReport,
+            $budget,
+            '_T_',
+        );
+        self::assertLessThanOrEqual($budget, strlen($truncatedBecauseOfMarker));
+        self::assertStringContainsString("beta\n_T_\n", $truncatedBecauseOfMarker);
+
+        $backtickFenceReport = "<details>\r\n<summary>Code</summary>\r\n\r\n```php\r\n\$a = 1;\r\n<details>\r\n" . str_repeat("echo 1;\r\n", 10) . "```\r\n</details>\r\n";
+        $backtickFormatted = $formatter->format(
+            CommentPublisherInterface::MARKER,
+            $backtickFenceReport,
+            120,
+            '_Truncated._',
+        );
+        self::assertLessThanOrEqual(120, strlen($backtickFormatted));
+        self::assertTrue(mb_check_encoding($backtickFormatted, 'UTF-8'));
+        self::assertStringContainsString("\n```\n</details>\n_Truncated._\n", $backtickFormatted);
+        self::assertSame(1, substr_count($backtickFormatted, '</details>'));
+
+        $tildeFenceReport = "<details>\n<summary>Tilde</summary>\n\n~~~~bash\n<details>\n" . str_repeat("ls -la\n", 10) . "~~~~\n</details>\n";
+        $tildeFormatted = $formatter->format(
+            CommentPublisherInterface::MARKER,
+            $tildeFenceReport,
+            120,
+            '_Truncated._',
+        );
+        self::assertLessThanOrEqual(120, strlen($tildeFormatted));
+        self::assertTrue(mb_check_encoding($tildeFormatted, 'UTF-8'));
+        self::assertStringContainsString("\n~~~~\n</details>\n_Truncated._\n", $tildeFormatted);
+        self::assertSame(1, substr_count($tildeFormatted, '</details>'));
+
+        $tinyFormatted = $formatter->format(
+            CommentPublisherInterface::MARKER,
+            "line one\nline two",
+            18,
+            '_Truncated._',
+        );
+        self::assertLessThanOrEqual(18, strlen($tinyFormatted));
+        self::assertTrue(mb_check_encoding($tinyFormatted, 'UTF-8'));
+
+        $zeroBodyBudget = strlen(CommentPublisherInterface::MARKER . "\n") + strlen("\n_Truncated._\n");
+        $minimalFormatted = $formatter->format(
+            CommentPublisherInterface::MARKER,
+            "line one\nline two",
+            $zeroBodyBudget,
+            '_Truncated._',
+        );
+        self::assertSame(CommentPublisherInterface::MARKER . "\n_Truncated._\n", $minimalFormatted);
+
+        $closedFenceThenTruncated = "```php\necho 1;\n```\n\n" . str_repeat("after fence\n", 10);
+        $closedFenceFormatted = $formatter->format(
+            CommentPublisherInterface::MARKER,
+            $closedFenceThenTruncated,
+            80,
+            '_Truncated._',
+        );
+        self::assertLessThanOrEqual(80, strlen($closedFenceFormatted));
+        self::assertSame(2, substr_count($closedFenceFormatted, '```'));
+        self::assertStringEndsWith("\n_Truncated._\n", $closedFenceFormatted);
+
+        self::assertSame('', $formatter->format(CommentPublisherInterface::MARKER, 'anything', 0, '_Truncated._'));
     }
 
     public function testGitLabPublisherStopsOnShortPageOrMissingNextPageHeader(): void
@@ -207,15 +298,24 @@ final class CommentPublisherTest extends TestCase
         }
 
         $fullPageNotes = array_fill(0, 100, ['id' => 1]);
+        $maxPageResponses = [];
+        for ($p = 1; $p <= 100; ++$p) {
+            $maxPageResponses[] = new MockResponse(
+                json_encode($fullPageNotes, JSON_THROW_ON_ERROR),
+                ['http_code' => 200, 'response_headers' => ['x-next-page' => [(string) ($p + 1)]]],
+            );
+        }
+
         $httpMaxPages = $this->createFakeCiHttpClient([
             new MockResponse('{"id":99}', ['http_code' => 200]),
-            ...array_fill(0, 100, new MockResponse(json_encode($fullPageNotes, JSON_THROW_ON_ERROR), ['http_code' => 200, 'response_headers' => ['x-next-page' => ['2']]])),
-            new MockResponse('{"id":100}', ['http_code' => 201]),
+            ...$maxPageResponses,
         ], $calls);
-        self::assertSame(
-            CommentAction::Created,
-            $this->gitLabPublisher($httpMaxPages)->publish($this->gitLabContext(), 'report'),
-        );
+        try {
+            $this->gitLabPublisher($httpMaxPages)->publish($this->gitLabContext(), 'report');
+            self::fail('Expected page-budget exhaustion to fail closed instead of creating a duplicate comment.');
+        } catch (RuntimeException $e) {
+            self::assertStringContainsString('Stopped scanning for the existing sticky comment after 100 pages', $e->getMessage());
+        }
 
         $httpPutFail = $this->createFakeCiHttpClient([
             new MockResponse('{"id":99}', ['http_code' => 200]),
@@ -392,6 +492,126 @@ final class CommentPublisherTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Failed to post PR quality comment on PR #5 (HTTP 403)');
         $this->gitHubPublisher($httpPostFail)->publish($this->gitHubContext(), 'body');
+    }
+
+    public function testGitLabPublisherFollowsNextPageEvenWhenCurrentPageIsShortAndStopsOnInvalidNextPage(): void
+    {
+        $calls = $this->newCallLog();
+        $http = $this->createFakeCiHttpClient([
+            new MockResponse('{"id":99}', ['http_code' => 200]),
+            new MockResponse(json_encode([
+                ['id' => 10, 'author' => ['id' => 11], 'body' => 'other 1'],
+                ['id' => 11, 'author' => ['id' => 12], 'body' => 'other 2'],
+            ], JSON_THROW_ON_ERROR), ['http_code' => 200, 'response_headers' => ['x-next-page' => ['2']]]),
+            new MockResponse(json_encode([
+                ['id' => 77, 'author' => ['id' => 99], 'body' => CommentPublisherInterface::MARKER . "\nold"],
+            ], JSON_THROW_ON_ERROR), ['http_code' => 200, 'response_headers' => ['x-next-page' => ['']]]),
+            new MockResponse('{"id":77}', ['http_code' => 200]),
+        ], $calls);
+
+        $action = $this->gitLabPublisher($http)->publish($this->gitLabContext(), "### Report\n");
+        self::assertSame(CommentAction::Updated, $action);
+        $this->assertCall($calls, 1, 'GET', 'https://gitlab.example.com/api/v4/projects/42/merge_requests/7/notes?per_page=100&sort=asc&page=1');
+        $this->assertCall($calls, 2, 'GET', 'https://gitlab.example.com/api/v4/projects/42/merge_requests/7/notes?per_page=100&sort=asc&page=2');
+        $this->assertCall($calls, 3, 'PUT', 'https://gitlab.example.com/api/v4/projects/42/merge_requests/7/notes/77');
+
+        foreach (['1', 'abc'] as $badNextPage) {
+            $stopCalls = $this->newCallLog();
+            $stopHttp = $this->createFakeCiHttpClient([
+                new MockResponse('{"id":99}', ['http_code' => 200]),
+                new MockResponse(json_encode([
+                    ['id' => 10, 'author' => ['id' => 11], 'body' => 'other'],
+                ], JSON_THROW_ON_ERROR), ['http_code' => 200, 'response_headers' => ['x-next-page' => [$badNextPage]]]),
+                new MockResponse('{"id":88}', ['http_code' => 201]),
+            ], $stopCalls);
+
+            self::assertSame(
+                CommentAction::Created,
+                $this->gitLabPublisher($stopHttp)->publish($this->gitLabContext(), "### Report\n"),
+            );
+            self::assertCount(3, $stopCalls);
+        }
+    }
+
+    public function testGitHubPublisherRejectsInvalidRepositoryIdentifierAndFollowsMultiLineLinkHeaders(): void
+    {
+        foreach ([
+            'owner',
+            'owner/repo/../../evil',
+            'owner/repo?foo=1',
+            'owner/repo#frag',
+            '../repo',
+            'owner/.',
+            'owner/..',
+            'owner/repo with space',
+        ] as $invalidRepo) {
+            $calls = $this->newCallLog();
+            $http = $this->createFakeCiHttpClient([], $calls);
+            $context = new CiContext(
+                provider: CiProvider::GitHub,
+                baseBranch: 'main',
+                isDefaultBranchPush: false,
+                pullRequestId: '5',
+                apiBaseUrl: 'https://api.github.com',
+                repositoryId: $invalidRepo,
+                commentToken: 'ghp-secret',
+            );
+
+            try {
+                $this->gitHubPublisher($http)->publish($context, 'body');
+                self::fail('Expected invalid GitHub repository identifier exception for ' . $invalidRepo);
+            } catch (RuntimeException $e) {
+                self::assertStringContainsString('Invalid GitHub repository identifier', $e->getMessage());
+                self::assertCount(0, $calls);
+            }
+        }
+
+        $calls = $this->newCallLog();
+        $http = $this->createFakeCiHttpClient([
+            new MockResponse('{"login":"quality-bot"}', ['http_code' => 200]),
+            new MockResponse('[]', [
+                'http_code' => 200,
+                'response_headers' => [
+                    'link' => [
+                        '<https://api.github.com/repos/sebb/quality-notes/issues/5/comments?per_page=100&page=1>; rel="prev"',
+                        '<https://api.github.com/repos/sebb/quality-notes/issues/5/comments?per_page=100&page=2>; rel="next"',
+                    ],
+                ],
+            ]),
+            new MockResponse(json_encode([
+                ['id' => 321, 'user' => ['login' => 'quality-bot', 'type' => 'Bot'], 'body' => CommentPublisherInterface::MARKER . "\nold"],
+            ], JSON_THROW_ON_ERROR), ['http_code' => 200]),
+            new MockResponse('{"id":321}', ['http_code' => 200]),
+        ], $calls);
+
+        self::assertSame(
+            CommentAction::Updated,
+            $this->gitHubPublisher($http)->publish($this->gitHubContext(), "### Report\n"),
+        );
+        $this->assertCall($calls, 3, 'PATCH', 'https://api.github.com/repos/sebb/quality-notes/issues/comments/321');
+    }
+
+    public function testGitHubPublisherRejectsRepositoryIdentifierWithTrailingNewline(): void
+    {
+        $calls = $this->newCallLog();
+        $http = $this->createFakeCiHttpClient([], $calls);
+        $context = new CiContext(
+            provider: CiProvider::GitHub,
+            baseBranch: 'main',
+            isDefaultBranchPush: false,
+            pullRequestId: '5',
+            apiBaseUrl: 'https://api.github.com',
+            repositoryId: "owner/repo\n",
+            commentToken: 'ghp-secret',
+        );
+
+        try {
+            $this->gitHubPublisher($http)->publish($context, 'body');
+            self::fail('Expected invalid GitHub repository identifier exception for trailing newline.');
+        } catch (RuntimeException $e) {
+            self::assertStringContainsString('Invalid GitHub repository identifier', $e->getMessage());
+            self::assertCount(0, $calls);
+        }
     }
 
     private function gitLabContext(?string $runUrl = 'https://gitlab.example.com/job/1'): CiContext

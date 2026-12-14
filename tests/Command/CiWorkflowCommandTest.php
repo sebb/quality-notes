@@ -481,7 +481,7 @@ final class CiWorkflowCommandTest extends TestCase
         } catch (RuntimeException $e) {
             self::assertStringNotContainsString($secret, $e->getMessage());
             self::assertStringNotContainsString($encodedSecret, $e->getMessage());
-            self::assertStringNotContainsString($remoteAuth->authorizationHeader, $e->getMessage());
+            self::assertStringNotContainsString($remoteAuth->getAuthorizationHeader(), $e->getMessage());
             self::assertStringContainsString('***', $e->getMessage());
         }
 
@@ -491,7 +491,7 @@ final class CiWorkflowCommandTest extends TestCase
         } catch (RuntimeException $e) {
             self::assertStringNotContainsString($secret, $e->getMessage());
             self::assertStringNotContainsString($encodedSecret, $e->getMessage());
-            self::assertStringNotContainsString($remoteAuth->authorizationHeader, $e->getMessage());
+            self::assertStringNotContainsString($remoteAuth->getAuthorizationHeader(), $e->getMessage());
             self::assertStringContainsString('***', $e->getMessage());
         }
     }

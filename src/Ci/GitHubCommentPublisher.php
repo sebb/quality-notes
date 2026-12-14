@@ -8,71 +8,116 @@ use RuntimeException;
 use Symfony\Component\DependencyInjection\Attribute\AsTaggedItem;
 
 #[AsTaggedItem(index: CiProvider::GitHub->value)]
-final readonly class GitHubCommentPublisher implements CommentPublisherInterface
+final readonly class GitHubCommentPublisher extends AbstractCommentPublisher
 {
     private const int MAX_REPORT_BYTES = 60_000;
-    private const int MAX_PAGES = 100;
 
-    public function __construct(
-        private CiHttpClient $httpClient,
-        private CommentBodyFormatter $bodyFormatter,
-    ) {
-    }
-
-    public function publish(CiContext $context, string $markdownReport): CommentAction
+    protected function validateContext(CiContext $context): void
     {
         if ($context->apiBaseUrl === null || $context->repositoryId === null || $context->pullRequestId === null) {
             throw new RuntimeException('Missing GitHub Actions context (GITHUB_REPOSITORY or pull request number) required to post a PR comment.');
         }
 
-        if ($context->commentToken === null || $context->commentToken === '') {
+        $commentToken = $context->getCommentToken();
+        if ($commentToken === null || $commentToken === '') {
             throw new RuntimeException('Missing GitHub token required to post or update pull request comments.');
         }
 
-        $headers = [
-            'Authorization' => 'Bearer ' . $context->commentToken,
+        $this->encodeRepositoryPath($context->repositoryId);
+    }
+
+    protected function buildAuthHeaders(CiContext $context): array
+    {
+        return [
+            'Authorization' => 'Bearer ' . (string) $context->getCommentToken(),
             'Accept' => 'application/vnd.github+json',
             'X-GitHub-Api-Version' => '2022-11-28',
             'User-Agent' => 'quality-notes',
         ];
+    }
 
-        $resolvedAuthor = $this->resolveCommentAuthor($context->apiBaseUrl, $headers);
-        $existingCommentId = $this->findExistingCommentId(
-            sprintf('%s/repos/%s/issues/%s/comments?per_page=100', $context->apiBaseUrl, $context->repositoryId, rawurlencode($context->pullRequestId)),
-            $headers,
-            $resolvedAuthor,
-            $context->apiBaseUrl,
+    protected function findExistingCommentId(CiContext $context, array $headers): ?int
+    {
+        $apiBaseUrl = (string) $context->apiBaseUrl;
+        $encodedRepo = $this->encodeRepositoryPath((string) $context->repositoryId);
+        $resolvedAuthor = $this->resolveCommentAuthor($apiBaseUrl, $headers);
+        $initialUrl = sprintf(
+            '%s/repos/%s/issues/%s/comments?per_page=100',
+            $apiBaseUrl,
+            $encodedRepo,
+            rawurlencode((string) $context->pullRequestId),
         );
+        $markerPrefix = self::MARKER . "\n";
 
-        $truncationNotice = $context->runUrl !== null
+        return $this->findCommentIdAcrossPages(
+            $initialUrl,
+            $headers,
+            fn (mixed $comment): ?int => $this->extractMatchingCommentId($comment, $resolvedAuthor, $markerPrefix),
+            fn (HttpResponse $response): ?string => $this->extractNextLink($response->getHeader('link'), $apiBaseUrl),
+            static fn (int $page, int $statusCode): RuntimeException => new RuntimeException(sprintf('Failed to list comments on PR (HTTP %d).', $statusCode)),
+            'GitHub PR comments response',
+        );
+    }
+
+    protected function maxReportBytes(): int
+    {
+        return self::MAX_REPORT_BYTES;
+    }
+
+    protected function buildTruncationNotice(CiContext $context): string
+    {
+        return $context->runUrl !== null
             ? sprintf('_Report truncated due to GitHub comment size limits. See the [full Job Summary](%s)._', $context->runUrl)
             : '_Report truncated due to GitHub comment size limits._';
-        $body = $this->bodyFormatter->format(
-            self::MARKER,
-            $markdownReport,
-            self::MAX_REPORT_BYTES,
-            $truncationNotice,
+    }
+
+    protected function updateMethod(): string
+    {
+        return 'PATCH';
+    }
+
+    protected function buildUpdateUrl(CiContext $context, int $commentId): string
+    {
+        return sprintf(
+            '%s/repos/%s/issues/comments/%d',
+            (string) $context->apiBaseUrl,
+            $this->encodeRepositoryPath((string) $context->repositoryId),
+            $commentId,
         );
-        $payload = json_encode(['body' => $body], JSON_THROW_ON_ERROR);
-        $writeHeaders = $headers + ['Content-Type' => 'application/json'];
+    }
 
-        if ($existingCommentId !== null) {
-            $updateUrl = sprintf('%s/repos/%s/issues/comments/%d', $context->apiBaseUrl, $context->repositoryId, $existingCommentId);
-            $response = $this->httpClient->request('PATCH', $updateUrl, $writeHeaders, $payload);
-            if (!$response->isSuccessful()) {
-                throw new RuntimeException(sprintf('Failed to update PR quality comment #%d (HTTP %d).', $existingCommentId, $response->statusCode));
-            }
+    protected function buildCreateUrl(CiContext $context): string
+    {
+        return sprintf(
+            '%s/repos/%s/issues/%s/comments',
+            (string) $context->apiBaseUrl,
+            $this->encodeRepositoryPath((string) $context->repositoryId),
+            rawurlencode((string) $context->pullRequestId),
+        );
+    }
 
-            return CommentAction::Updated;
+    protected function buildUpdateFailureException(int $commentId, int $statusCode): RuntimeException
+    {
+        return new RuntimeException(sprintf('Failed to update PR quality comment #%d (HTTP %d).', $commentId, $statusCode));
+    }
+
+    protected function buildCreateFailureException(CiContext $context, int $statusCode): RuntimeException
+    {
+        return new RuntimeException(sprintf('Failed to post PR quality comment on PR #%s (HTTP %d).', (string) $context->pullRequestId, $statusCode));
+    }
+
+    private function encodeRepositoryPath(string $repositoryId): string
+    {
+        if (preg_match('#\A[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\z#', $repositoryId) !== 1) {
+            throw new RuntimeException(sprintf('Invalid GitHub repository identifier "%s": expected "owner/repo".', $repositoryId));
         }
 
-        $createUrl = sprintf('%s/repos/%s/issues/%s/comments', $context->apiBaseUrl, $context->repositoryId, rawurlencode($context->pullRequestId));
-        $response = $this->httpClient->request('POST', $createUrl, $writeHeaders, $payload);
-        if (!$response->isSuccessful()) {
-            throw new RuntimeException(sprintf('Failed to post PR quality comment on PR #%s (HTTP %d).', $context->pullRequestId, $response->statusCode));
+        $segments = explode('/', $repositoryId, 2);
+        if (count($segments) !== 2 || $segments[0] === '.' || $segments[0] === '..' || $segments[1] === '.' || $segments[1] === '..') {
+            throw new RuntimeException(sprintf('Invalid GitHub repository identifier "%s": expected "owner/repo".', $repositoryId));
         }
 
-        return CommentAction::Created;
+        return sprintf('%s/%s', rawurlencode($segments[0]), rawurlencode($segments[1]));
     }
 
     /**
@@ -94,34 +139,6 @@ final readonly class GitHubCommentPublisher implements CommentPublisherInterface
         $login = $decoded['login'] ?? null;
 
         return is_string($login) && $login !== '' ? $login : null;
-    }
-
-    /**
-     * @param array<string, string> $headers
-     */
-    private function findExistingCommentId(string $initialUrl, array $headers, ?string $resolvedAuthor, string $apiBaseUrl): ?int
-    {
-        $markerPrefix = self::MARKER . "\n";
-        $nextUrl = $initialUrl;
-
-        for ($page = 1; $page <= self::MAX_PAGES && $nextUrl !== null; ++$page) {
-            $response = $this->httpClient->request('GET', $nextUrl, $headers);
-            if (!$response->isSuccessful()) {
-                throw new RuntimeException(sprintf('Failed to list comments on PR (HTTP %d).', $response->statusCode));
-            }
-
-            $comments = $response->decodeJson('GitHub PR comments response');
-            foreach ($comments as $comment) {
-                $matchedId = $this->extractMatchingCommentId($comment, $resolvedAuthor, $markerPrefix);
-                if ($matchedId !== null) {
-                    return $matchedId;
-                }
-            }
-
-            $nextUrl = $this->extractNextLink($response->getHeader('link'), $apiBaseUrl);
-        }
-
-        return null;
     }
 
     private function extractMatchingCommentId(mixed $comment, ?string $resolvedAuthor, string $markerPrefix): ?int
