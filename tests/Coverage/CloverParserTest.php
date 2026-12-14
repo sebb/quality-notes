@@ -5,7 +5,13 @@ declare(strict_types=1);
 namespace Sebb\QualityNotes\Tests\Coverage;
 
 use InvalidArgumentException;
+use PhpParser\NodeFinder;
+use PhpParser\ParserFactory;
 use PHPUnit\Framework\TestCase;
+use Sebb\QualityNotes\Analysis\CognitiveComplexityCalculator;
+use Sebb\QualityNotes\Analysis\CyclomaticComplexityCalculator;
+use Sebb\QualityNotes\Analysis\SourceAnalyzer;
+use Sebb\QualityNotes\Analysis\TypeCoverageCalculator;
 use Sebb\QualityNotes\Coverage\CloverParser;
 use Sebb\QualityNotes\Coverage\ItemMetrics;
 use Sebb\QualityNotes\Serializer\QualitySerializer;
@@ -206,6 +212,81 @@ final class CloverParserTest extends TestCase
             self::assertArrayHasKey('src/helpers.php', $summary->items);
             self::assertSame(80.0, $summary->items['src/helpers.php']->percentage);
         } finally {
+            @rmdir($tempDir . '/src');
+            @rmdir($tempDir);
+        }
+    }
+
+    public function testFilesystemRootWorkspaceStripsLeadingSlashFromCloverPaths(): void
+    {
+        $xml = <<<'XML'
+        <?xml version="1.0" encoding="UTF-8"?>
+        <coverage generated="1700000000">
+          <project timestamp="1700000000">
+            <file name="/src/A.php">
+              <class name="App\A"/>
+              <metrics statements="10" coveredstatements="8"/>
+            </file>
+            <file name="/src/helpers.php">
+              <line num="5" type="method" name="helper" complexity="3" crap="12.5" count="1"/>
+              <metrics statements="10" coveredstatements="6"/>
+            </file>
+            <metrics statements="20" coveredstatements="14"/>
+          </project>
+        </coverage>
+        XML;
+
+        $summary = (new CloverParser())->parseXml($xml, '/');
+
+        self::assertArrayHasKey('src/helpers.php', $summary->items);
+        self::assertSame('src/helpers.php', $summary->metadata->itemLocations['src/helpers.php']->path);
+        self::assertArrayHasKey('App\A', $summary->items);
+        self::assertSame('src/A.php', $summary->metadata->itemLocations['App\A']->path);
+    }
+
+    public function testFilesystemRootWorkspaceMatchesCloverAndSourceAnalyzerKeys(): void
+    {
+        $tempDir = sys_get_temp_dir() . '/root-workspace-parity-' . bin2hex(random_bytes(4));
+        mkdir($tempDir . '/src', 0777, true);
+        $filePath = $tempDir . '/src/helpers.php';
+        file_put_contents($filePath, "<?php\nfunction helper(\$value): int { return \$value ? 1 : 0; }\n");
+
+        try {
+            $realFile = str_replace('\\', '/', realpath($filePath) ?: $filePath);
+            $xml = <<<XML
+            <?xml version="1.0" encoding="UTF-8"?>
+            <coverage generated="1700000000">
+              <project timestamp="1700000000">
+                <file name="{$realFile}">
+                  <metrics statements="10" coveredstatements="8"/>
+                </file>
+                <metrics statements="10" coveredstatements="8"/>
+              </project>
+            </coverage>
+            XML;
+
+            $cloverSummary = (new CloverParser())->parseXml($xml, '/');
+            $nodeFinder = new NodeFinder();
+            $analyzer = new SourceAnalyzer(
+                new CyclomaticComplexityCalculator(),
+                new CognitiveComplexityCalculator(),
+                new TypeCoverageCalculator($nodeFinder),
+                $nodeFinder,
+                (new ParserFactory())->createForNewestSupportedVersion(),
+            );
+            $analysis = $analyzer->analyze([$realFile], '/');
+
+            $expected = ltrim($realFile, '/');
+            self::assertArrayHasKey($expected, $cloverSummary->items);
+            self::assertArrayHasKey($expected, $analysis->complexity->items);
+            self::assertSame($expected, $cloverSummary->metadata->itemLocations[$expected]->path);
+            self::assertSame($expected, $analysis->metadata->itemLocations[$expected]->path);
+            self::assertSame(
+                array_keys($cloverSummary->items),
+                array_keys($analysis->metadata->itemLocations),
+            );
+        } finally {
+            @unlink($filePath);
             @rmdir($tempDir . '/src');
             @rmdir($tempDir);
         }

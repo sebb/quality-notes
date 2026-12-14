@@ -42,48 +42,51 @@ final class TypeCoverageVisitor extends NodeVisitorAbstract
     public function enterNode(Node $node): ?int
     {
         if ($node instanceof Property) {
-            $count = count($node->props);
-            $this->propertiesTotal += $count;
-            if ($node->type !== null) {
-                $this->propertiesTyped += $count;
-                if ($this->isMixedType($node->type)) {
-                    $this->propertiesMixed += $count;
-                }
-            }
-
-            if ($node->hooks !== []) {
-                $this->propertyTypeStack[] = $node->type;
-            }
-
-            return null;
-        }
-
-        if ($node instanceof ClassConst) {
-            $count = count($node->consts);
-            $this->constantsTotal += $count;
-            if ($node->type !== null) {
-                $this->constantsTyped += $count;
-                if ($this->isMixedType($node->type)) {
-                    $this->constantsMixed += $count;
-                }
-            }
-
-            return null;
-        }
-
-        if ($node instanceof Param) {
-            if ($node->hooks !== []) {
-                $this->propertyTypeStack[] = $node->type;
-            }
-
-            return null;
-        }
-
-        if ($node instanceof FunctionLike) {
+            $this->enterProperty($node);
+        } elseif ($node instanceof ClassConst) {
+            $this->enterClassConst($node);
+        } elseif ($node instanceof Param) {
+            $this->enterParam($node);
+        } elseif ($node instanceof FunctionLike) {
             $this->countFunctionLike($node);
         }
 
         return null;
+    }
+
+    private function enterProperty(Property $node): void
+    {
+        $count = count($node->props);
+        $this->propertiesTotal += $count;
+        if ($node->type !== null) {
+            $this->propertiesTyped += $count;
+            if ($this->isMixedType($node->type)) {
+                $this->propertiesMixed += $count;
+            }
+        }
+
+        if ($node->hooks !== []) {
+            $this->propertyTypeStack[] = $node->type;
+        }
+    }
+
+    private function enterClassConst(ClassConst $node): void
+    {
+        $count = count($node->consts);
+        $this->constantsTotal += $count;
+        if ($node->type !== null) {
+            $this->constantsTyped += $count;
+            if ($this->isMixedType($node->type)) {
+                $this->constantsMixed += $count;
+            }
+        }
+    }
+
+    private function enterParam(Param $node): void
+    {
+        if ($node->hooks !== []) {
+            $this->propertyTypeStack[] = $node->type;
+        }
     }
 
     public function leaveNode(Node $node): ?int
@@ -108,42 +111,61 @@ final class TypeCoverageVisitor extends NodeVisitorAbstract
     private function countFunctionLike(FunctionLike $functionLike): void
     {
         if ($functionLike instanceof PropertyHook) {
-            $isSetHook = $functionLike->name->toLowerString() === 'set';
-            $enclosingPropertyType = $this->propertyTypeStack !== []
-                ? $this->propertyTypeStack[array_key_last($this->propertyTypeStack)]
-                : null;
-
-            foreach ($functionLike->params as $param) {
-                $effectiveType = $param->type ?? ($isSetHook ? $enclosingPropertyType : null);
-                ++$this->paramsTotal;
-
-                if ($effectiveType !== null) {
-                    ++$this->paramsTyped;
-                    if ($this->isMixedType($effectiveType)) {
-                        ++$this->paramsMixed;
-                    }
-                }
-            }
+            $this->countPropertyHook($functionLike);
 
             return;
         }
 
-        foreach ($functionLike->getParams() as $param) {
-            $isTyped = $param->type !== null ? 1 : 0;
-            $isMixed = $this->isMixedType($param->type) ? 1 : 0;
+        $this->countParameters($functionLike);
+        $this->countReturn($functionLike);
+    }
 
-            if ($param->isPromoted()) {
-                ++$this->propertiesTotal;
-                $this->propertiesTyped += $isTyped;
-                $this->propertiesMixed += $isMixed;
-            } else {
-                ++$this->paramsTotal;
-                $this->paramsTyped += $isTyped;
-                $this->paramsMixed += $isMixed;
+    private function countPropertyHook(PropertyHook $hook): void
+    {
+        $isSetHook = $hook->name->toLowerString() === 'set';
+        $enclosingPropertyType = $this->propertyTypeStack !== []
+            ? $this->propertyTypeStack[array_key_last($this->propertyTypeStack)]
+            : null;
+
+        foreach ($hook->params as $param) {
+            $effectiveType = $param->type ?? ($isSetHook ? $enclosingPropertyType : null);
+            $this->countParamType($effectiveType);
+        }
+    }
+
+    private function countParamType(?Node $type): void
+    {
+        ++$this->paramsTotal;
+
+        if ($type !== null) {
+            ++$this->paramsTyped;
+            if ($this->isMixedType($type)) {
+                ++$this->paramsMixed;
             }
         }
+    }
 
-        $this->countReturn($functionLike);
+    private function countParameters(FunctionLike $functionLike): void
+    {
+        foreach ($functionLike->getParams() as $param) {
+            $this->countParameter($param);
+        }
+    }
+
+    private function countParameter(Param $param): void
+    {
+        $isTyped = $param->type !== null ? 1 : 0;
+        $isMixed = $this->isMixedType($param->type) ? 1 : 0;
+
+        if ($param->isPromoted()) {
+            ++$this->propertiesTotal;
+            $this->propertiesTyped += $isTyped;
+            $this->propertiesMixed += $isMixed;
+        } else {
+            ++$this->paramsTotal;
+            $this->paramsTyped += $isTyped;
+            $this->paramsMixed += $isMixed;
+        }
     }
 
     private function countReturn(FunctionLike $functionLike): void

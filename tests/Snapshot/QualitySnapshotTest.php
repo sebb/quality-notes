@@ -455,6 +455,53 @@ final class QualitySnapshotTest extends TestCase
         self::assertSame('cognitive max 5 / avg 3.50; types 80.00% (8/10, 2 mixed)', $combined->formatSummary());
     }
 
+    public function testCoverageOnlyMergePrefersIncomingLocationsWhileKeepingAstPrecedence(): void
+    {
+        $coverageA = new QualitySnapshot(
+            coverage: new CoverageSummary(new ItemMetrics(statements: 10, covered: 8)),
+            metadata: new SourceMetadata(itemLocations: [
+                'App\Moved' => new ItemLocation('old/path.php', 1),
+                'App\ExistingOnly' => new ItemLocation('existing/path.php', 1),
+            ]),
+        );
+        $coverageB = new QualitySnapshot(
+            coverage: new CoverageSummary(new ItemMetrics(statements: 10, covered: 9)),
+            metadata: new SourceMetadata(itemLocations: [
+                'App\Moved' => new ItemLocation('new/path.php', 1),
+                'App\IncomingOnly' => new ItemLocation('incoming/path.php', 1),
+            ]),
+        );
+
+        $merged = $coverageA->merge($coverageB);
+        self::assertSame('new/path.php', $merged->metadata->itemLocations['App\Moved']->path);
+        self::assertSame('existing/path.php', $merged->metadata->itemLocations['App\ExistingOnly']->path);
+        self::assertSame('incoming/path.php', $merged->metadata->itemLocations['App\IncomingOnly']->path);
+
+        $ast = new QualitySnapshot(
+            complexity: new ComplexitySummary(new ComplexityProjectMetrics(
+                files: 1,
+                classes: 1,
+                methods: 1,
+                ncloc: 10,
+                cyclomatic: new ComplexityDistribution(total: 1, avg: 1.0, max: 1),
+                cognitive: new ComplexityDistribution(total: 0, avg: 0.0, max: 0, hotspots: 0),
+            )),
+            metadata: new SourceMetadata(itemLocations: [
+                'App\Moved' => new ItemLocation('ast/path.php', 7),
+            ]),
+        );
+
+        $astThenCoverage = $ast->merge($coverageB);
+        self::assertSame('ast/path.php', $astThenCoverage->metadata->itemLocations['App\Moved']->path);
+        self::assertSame(7, $astThenCoverage->metadata->itemLocations['App\Moved']->line);
+        self::assertSame('incoming/path.php', $astThenCoverage->metadata->itemLocations['App\IncomingOnly']->path);
+
+        $coverageThenAst = $coverageB->merge($ast);
+        self::assertSame('ast/path.php', $coverageThenAst->metadata->itemLocations['App\Moved']->path);
+        self::assertSame(7, $coverageThenAst->metadata->itemLocations['App\Moved']->line);
+        self::assertSame('incoming/path.php', $coverageThenAst->metadata->itemLocations['App\IncomingOnly']->path);
+    }
+
     public function testMergePreservesMetadataAndPrefersExactAstLocations(): void
     {
         $crapHotspot = new MethodHotspot('App\Foo', 'bar', 'src/Foo.php', 12, 35.0);

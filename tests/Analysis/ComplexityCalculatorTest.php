@@ -380,6 +380,53 @@ final class ComplexityCalculatorTest extends TestCase
         );
     }
 
+    public function testFirstClassCallablesDoNotAddRecursionPoints(): void
+    {
+        $parser = (new ParserFactory())->createForNewestSupportedVersion();
+        $ast = $parser->parse(<<<'PHP'
+        <?php
+        function fact(int $n): int
+        {
+            $f = fact(...);
+            return $n <= 1 ? 1 : $n * fact($n - 1);
+        }
+        PHP);
+        self::assertNotNull($ast);
+
+        $fn = (new NodeFinder())->findFirstInstanceOf($ast, Function_::class);
+        self::assertInstanceOf(Function_::class, $fn);
+
+        // Ternary (+1) + real recursive call (+1); fact(...) closure adds nothing
+        self::assertSame(
+            2,
+            $this->cognitive->calculateMethod($fn->stmts, $fn->name->toString(), isMethod: false),
+        );
+
+        [, $methodCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function fact(int $n): int
+            {
+                $f = $this->fact(...);
+                return $n <= 1 ? 1 : $n * $this->fact($n - 1);
+            }
+        }
+        PHP);
+        self::assertSame(2, $methodCog);
+
+        [, $staticCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public static function fact(int $n): int
+            {
+                $f = self::fact(...);
+                return $n <= 1 ? 1 : $n * self::fact($n - 1);
+            }
+        }
+        PHP);
+        self::assertSame(2, $staticCog);
+    }
+
     public function testAlternatingBooleanChainsAndLogicalXor(): void
     {
         [$orAndOrCyc, $orAndOrCog] = $this->measureMethod(<<<'PHP'

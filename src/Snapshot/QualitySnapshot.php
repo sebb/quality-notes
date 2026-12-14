@@ -130,7 +130,9 @@ final readonly class QualitySnapshot
 
     private function mergeMetadata(self $incoming): SourceMetadata
     {
-        $itemLocations = $incoming->complexity !== null
+        $preferIncomingLocations = $incoming->complexity !== null
+            || ($incoming->coverage !== null && $this->complexity === null);
+        $itemLocations = $preferIncomingLocations
             ? $incoming->metadata->itemLocations + $this->metadata->itemLocations
             : $this->metadata->itemLocations + $incoming->metadata->itemLocations;
 

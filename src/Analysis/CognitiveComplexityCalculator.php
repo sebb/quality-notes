@@ -262,6 +262,10 @@ final readonly class CognitiveComplexityCalculator
 
     private function isDirectRecursion(MethodCall|StaticCall|FuncCall $node, string $functionName, bool $isMethod): bool
     {
+        if ($node->isFirstClassCallable()) {
+            return false;
+        }
+
         $target = strtolower(ltrim($functionName, '\\'));
 
         if ($isMethod && $node instanceof MethodCall) {

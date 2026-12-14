@@ -43,25 +43,50 @@ final readonly class QualitySerializer
 
     public function serializeSnapshot(QualitySnapshot $snapshot): string
     {
-        if ($this->serializer instanceof NormalizerInterface && $this->serializer instanceof EncoderInterface) {
-            $normalized = $this->serializer->normalize($snapshot, JsonEncoder::FORMAT, [
-                AbstractObjectNormalizer::SKIP_NULL_VALUES => true,
-            ]);
-
-            if ($snapshot->extra !== [] && is_array($normalized)) {
-                foreach ($snapshot->extra as $key => $value) {
-                    $propertyName = (string) $key;
-                    if (!array_key_exists($propertyName, $normalized)) {
-                        $normalized[$propertyName] = $value;
-                    }
-                }
-            }
-
-            return $this->serializer->encode($normalized, JsonEncoder::FORMAT, [
-                JsonEncode::OPTIONS => self::JSON_OPTIONS,
-            ]) . "\n";
+        $serializer = $this->serializer;
+        if ($serializer instanceof NormalizerInterface && $serializer instanceof EncoderInterface) {
+            return $this->serializeWithNormalizer($serializer, $snapshot);
         }
 
+        return $this->serializeViaSerializer($snapshot);
+    }
+
+    private function serializeWithNormalizer(
+        NormalizerInterface&EncoderInterface $serializer,
+        QualitySnapshot $snapshot,
+    ): string {
+        $normalized = $serializer->normalize($snapshot, JsonEncoder::FORMAT, [
+            AbstractObjectNormalizer::SKIP_NULL_VALUES => true,
+        ]);
+
+        if ($snapshot->extra !== [] && is_array($normalized)) {
+            $normalized = $this->mergeExtraIntoArray($normalized, $snapshot);
+        }
+
+        return $serializer->encode($normalized, JsonEncoder::FORMAT, [
+            JsonEncode::OPTIONS => self::JSON_OPTIONS,
+        ]) . "\n";
+    }
+
+    /**
+     * @param array<array-key, mixed> $normalized
+     *
+     * @return array<array-key, mixed>
+     */
+    private function mergeExtraIntoArray(array $normalized, QualitySnapshot $snapshot): array
+    {
+        foreach ($snapshot->extra as $key => $value) {
+            $propertyName = (string) $key;
+            if (!array_key_exists($propertyName, $normalized)) {
+                $normalized[$propertyName] = $value;
+            }
+        }
+
+        return $normalized;
+    }
+
+    private function serializeViaSerializer(QualitySnapshot $snapshot): string
+    {
         $json = $this->serializer->serialize($snapshot, JsonEncoder::FORMAT, [
             JsonEncode::OPTIONS => self::JSON_OPTIONS,
             AbstractObjectNormalizer::SKIP_NULL_VALUES => true,
@@ -73,14 +98,19 @@ final readonly class QualitySerializer
 
         /** @var stdClass $decoded */
         $decoded = json_decode($json, false, 512, JSON_THROW_ON_ERROR);
+        $this->mergeExtraIntoObject($decoded, $snapshot);
+
+        return json_encode($decoded, self::JSON_OPTIONS | JSON_THROW_ON_ERROR) . "\n";
+    }
+
+    private function mergeExtraIntoObject(stdClass $decoded, QualitySnapshot $snapshot): void
+    {
         foreach ($snapshot->extra as $key => $value) {
             $propertyName = (string) $key;
             if (!property_exists($decoded, $propertyName)) {
                 $decoded->{$propertyName} = $value;
             }
         }
-
-        return json_encode($decoded, self::JSON_OPTIONS | JSON_THROW_ON_ERROR) . "\n";
     }
 
     public function deserializeSnapshot(string $json): QualitySnapshot

@@ -42,14 +42,29 @@ final readonly class PathHelper
             return [];
         }
 
-        $normalized = rtrim(self::normalizePath($workspaceRoot), '/');
+        $normalized = self::trimTrailingSlashes(self::normalizePath($workspaceRoot));
         $real = realpath($workspaceRoot);
-        $normalizedReal = $real !== false ? rtrim(self::normalizePath($real), '/') : null;
+        $normalizedReal = $real !== false ? self::trimTrailingSlashes(self::normalizePath($real)) : null;
 
         return array_values(array_unique(array_filter(
             [$normalized, $normalizedReal],
             static fn (?string $root): bool => $root !== null && $root !== '',
         )));
+    }
+
+    /**
+     * Return workspace roots with exactly one trailing slash, preserving the filesystem root as "/".
+     *
+     * @return list<string>
+     */
+    public static function resolveWorkspaceRootPrefixes(?string $workspaceRoot): array
+    {
+        $prefixes = array_map(
+            static fn (string $root): string => str_ends_with($root, '/') ? $root : $root . '/',
+            self::resolveWorkspaceRoots($workspaceRoot),
+        );
+
+        return array_values(array_unique($prefixes));
     }
 
     /**
@@ -94,6 +109,17 @@ final readonly class PathHelper
     private static function relativeOrDot(string $path): string
     {
         return $path !== '' ? $path : '.';
+    }
+
+    private static function trimTrailingSlashes(string $path): string
+    {
+        $trimmed = rtrim($path, '/');
+
+        if ($trimmed === '' && str_starts_with($path, '/')) {
+            return '/';
+        }
+
+        return $trimmed;
     }
 
     /**

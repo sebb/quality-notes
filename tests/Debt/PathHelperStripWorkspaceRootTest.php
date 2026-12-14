@@ -43,6 +43,15 @@ final class PathHelperStripWorkspaceRootTest extends TestCase
         self::assertSame('src/A.php', PathHelper::stripWorkspaceRoot('C:/src/A.php', ['C:\\']));
     }
 
+    public function testResolvedFilesystemRootStillStripsRootPrefix(): void
+    {
+        $roots = PathHelper::resolveWorkspaceRoots('/');
+
+        self::assertSame(['/'], $roots);
+        self::assertSame('src/A.php', PathHelper::stripWorkspaceRoot('/src/A.php', $roots));
+        self::assertSame('.', PathHelper::stripWorkspaceRoot('/', $roots));
+    }
+
     public function testDoesNotStripPartialPrefixMatches(): void
     {
         self::assertSame(

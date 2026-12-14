@@ -50,7 +50,7 @@ final readonly class SourceAnalyzer
             throw new InvalidArgumentException('At least one source path must be provided.');
         }
 
-        $rootPrefixes = $this->resolveRootPrefixes($workspaceRoot);
+        $rootPrefixes = PathHelper::resolveWorkspaceRootPrefixes($workspaceRoot);
         $files = $this->fileCollector->collect($paths, $workspaceRoot);
 
         $fileCount = 0;
@@ -169,29 +169,6 @@ final readonly class SourceAnalyzer
         }
 
         return array_values($stmts);
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function resolveRootPrefixes(?string $workspaceRoot): array
-    {
-        if ($workspaceRoot === null || $workspaceRoot === '') {
-            return [];
-        }
-
-        $prefixes = [];
-        foreach (PathHelper::resolveWorkspaceRoots($workspaceRoot) as $root) {
-            $prefixes[] = $root . '/';
-        }
-
-        $rawNormalized = rtrim(str_replace('\\', '/', $workspaceRoot), '/');
-        $rawPrefix = $rawNormalized . '/';
-        if (!in_array($rawPrefix, $prefixes, true)) {
-            $prefixes[] = $rawPrefix;
-        }
-
-        return $prefixes;
     }
 
     /**

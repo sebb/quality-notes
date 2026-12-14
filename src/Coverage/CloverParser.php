@@ -36,7 +36,7 @@ final readonly class CloverParser
         $projectStatements = (int) $projectMetricsNode['statements'];
         $projectCovered = (int) $projectMetricsNode['coveredstatements'];
 
-        $rootPrefixes = $this->buildRootPrefixes($workspaceRoot);
+        $rootPrefixes = PathHelper::resolveWorkspaceRootPrefixes($workspaceRoot);
 
         $items = [];
         $itemLocations = [];
@@ -156,41 +156,56 @@ final readonly class CloverParser
     {
         $maxCrap = null;
         $hotspots = 0;
-        $hasCrap = false;
         $methodHotspots = [];
 
         foreach ($fileNode->line as $lineNode) {
-            if ((string) $lineNode['type'] !== 'method') {
+            $crap = $this->extractMethodCrap($lineNode);
+            if ($crap === null) {
                 continue;
             }
 
-            $rawCrap = trim((string) $lineNode['crap']);
-            if ($rawCrap === '' || !is_numeric($rawCrap)) {
-                continue;
-            }
-
-            $crapValue = (float) $rawCrap;
-            if (!is_finite($crapValue)) {
-                continue;
-            }
-
-            $hasCrap = true;
-            $crap = round($crapValue, 2);
             $maxCrap = $maxCrap === null ? $crap : max($maxCrap, $crap);
-            if ($crap > ItemMetrics::CRAP_HOTSPOT_THRESHOLD) {
-                ++$hotspots;
-                $methodName = trim((string) $lineNode['name']);
-                $methodHotspots[] = new MethodHotspot(
-                    itemKey: $itemKey,
-                    methodName: $methodName !== '' ? $methodName : 'method',
-                    path: $relativePath,
-                    line: max(1, (int) $lineNode['num']),
-                    value: $crap,
-                );
+            if ($crap <= ItemMetrics::CRAP_HOTSPOT_THRESHOLD) {
+                continue;
             }
+
+            ++$hotspots;
+            $methodHotspots[] = $this->buildMethodHotspot($lineNode, $itemKey, $relativePath, $crap);
         }
 
-        return $hasCrap ? [$maxCrap, $hotspots, $methodHotspots] : [null, null, []];
+        return $maxCrap !== null ? [$maxCrap, $hotspots, $methodHotspots] : [null, null, []];
+    }
+
+    private function extractMethodCrap(SimpleXMLElement $lineNode): ?float
+    {
+        if ((string) $lineNode['type'] !== 'method') {
+            return null;
+        }
+
+        $rawCrap = trim((string) $lineNode['crap']);
+        if ($rawCrap === '' || !is_numeric($rawCrap)) {
+            return null;
+        }
+
+        $crapValue = (float) $rawCrap;
+        if (!is_finite($crapValue)) {
+            return null;
+        }
+
+        return round($crapValue, 2);
+    }
+
+    private function buildMethodHotspot(SimpleXMLElement $lineNode, string $itemKey, string $relativePath, float $crap): MethodHotspot
+    {
+        $methodName = trim((string) $lineNode['name']);
+
+        return new MethodHotspot(
+            itemKey: $itemKey,
+            methodName: $methodName !== '' ? $methodName : 'method',
+            path: $relativePath,
+            line: max(1, (int) $lineNode['num']),
+            value: $crap,
+        );
     }
 
     private function resolveItemKey(SimpleXMLElement $fileNode, string $relativePath): string
@@ -210,17 +225,6 @@ final readonly class CloverParser
         }
 
         return $relativePath;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function buildRootPrefixes(?string $workspaceRoot): array
-    {
-        return array_map(
-            static fn (string $root): string => $root . '/',
-            PathHelper::resolveWorkspaceRoots($workspaceRoot),
-        );
     }
 
     /**

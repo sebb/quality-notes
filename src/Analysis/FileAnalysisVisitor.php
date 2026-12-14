@@ -6,6 +6,7 @@ namespace Sebb\QualityNotes\Analysis;
 
 use PhpParser\Node;
 use PhpParser\Node\Expr\Variable;
+use PhpParser\Node\Identifier;
 use PhpParser\Node\Param;
 use PhpParser\Node\PropertyHook;
 use PhpParser\Node\Stmt\ClassLike;
@@ -41,31 +42,46 @@ final class FileAnalysisVisitor extends NodeVisitorAbstract
     public function enterNode(Node $node): ?int
     {
         if ($node instanceof ClassLike && $node->name !== null) {
-            ++$this->classCount;
-            if ($this->classCount === 1) {
-                $fqcn = trim($node->namespacedName?->toString() ?? $node->name->toString());
-                $this->firstClassName = $fqcn !== '' ? ltrim($fqcn, '\\') : null;
-                $this->firstClassStartLine = max(1, $node->getStartLine());
-            }
+            $this->enterClassLike($node, $node->name);
 
             return null;
         }
 
         if ($node instanceof Property && $node->hooks !== []) {
-            $this->propertyNameStack[] = $node->props !== [] ? $node->props[0]->name->toString() : '';
+            $this->pushPropertyName($node);
 
             return null;
         }
 
         if ($node instanceof Param && $node->hooks !== []) {
-            $this->propertyNameStack[] = $node->var instanceof Variable && is_string($node->var->name)
-                ? $node->var->name
-                : '';
+            $this->pushParamName($node);
 
             return null;
         }
 
         return null;
+    }
+
+    private function enterClassLike(ClassLike $node, Identifier $name): void
+    {
+        ++$this->classCount;
+        if ($this->classCount === 1) {
+            $fqcn = trim($node->namespacedName?->toString() ?? $name->toString());
+            $this->firstClassName = $fqcn !== '' ? ltrim($fqcn, '\\') : null;
+            $this->firstClassStartLine = max(1, $node->getStartLine());
+        }
+    }
+
+    private function pushPropertyName(Property $node): void
+    {
+        $this->propertyNameStack[] = $node->props !== [] ? $node->props[0]->name->toString() : '';
+    }
+
+    private function pushParamName(Param $node): void
+    {
+        $this->propertyNameStack[] = $node->var instanceof Variable && is_string($node->var->name)
+            ? $node->var->name
+            : '';
     }
 
     public function leaveNode(Node $node): ?int
@@ -77,38 +93,59 @@ final class FileAnalysisVisitor extends NodeVisitorAbstract
         }
 
         if ($node instanceof ClassMethod) {
-            if ($node->stmts !== null) {
-                $methodName = $node->name->toString();
-                $cyclomatic = $this->cyclomaticCalculator->calculateMethod($node->stmts);
-                $cognitive = $this->cognitiveCalculator->calculateMethod($node->stmts, $methodName, isMethod: true);
-                $this->recordCallable($methodName, max(1, $node->getStartLine()), $cyclomatic, $cognitive);
-            }
+            $this->leaveClassMethod($node);
 
             return null;
         }
 
         if ($node instanceof Function_) {
-            $name = $node->namespacedName?->toString() ?? $node->name->toString();
-            $cyclomatic = $this->cyclomaticCalculator->calculateMethod($node->stmts);
-            $cognitive = $this->cognitiveCalculator->calculateMethod($node->stmts, $name, isMethod: false);
-            $this->recordCallable($name, max(1, $node->getStartLine()), $cyclomatic, $cognitive);
+            $this->leaveFunction($node);
 
             return null;
         }
 
-        if ($node instanceof PropertyHook && $node->body !== null) {
-            $stmts = is_array($node->body) ? $node->body : [new Expression($node->body)];
-            $cyclomatic = $this->cyclomaticCalculator->calculateMethod($stmts);
-            $cognitive = $this->cognitiveCalculator->calculateMethod($stmts, null, isMethod: true);
-            $propName = $this->propertyNameStack !== []
-                ? $this->propertyNameStack[array_key_last($this->propertyNameStack)]
-                : '';
-            $hookName = $node->name->toString();
-            $displayName = $propName !== '' ? sprintf('$%s::%s', $propName, $hookName) : $hookName;
-            $this->recordCallable($displayName, max(1, $node->getStartLine()), $cyclomatic, $cognitive);
+        if ($node instanceof PropertyHook) {
+            $this->leavePropertyHook($node);
         }
 
         return null;
+    }
+
+    private function leaveClassMethod(ClassMethod $node): void
+    {
+        if ($node->stmts === null) {
+            return;
+        }
+
+        $methodName = $node->name->toString();
+        $cyclomatic = $this->cyclomaticCalculator->calculateMethod($node->stmts);
+        $cognitive = $this->cognitiveCalculator->calculateMethod($node->stmts, $methodName, isMethod: true);
+        $this->recordCallable($methodName, max(1, $node->getStartLine()), $cyclomatic, $cognitive);
+    }
+
+    private function leaveFunction(Function_ $node): void
+    {
+        $name = $node->namespacedName?->toString() ?? $node->name->toString();
+        $cyclomatic = $this->cyclomaticCalculator->calculateMethod($node->stmts);
+        $cognitive = $this->cognitiveCalculator->calculateMethod($node->stmts, $name, isMethod: false);
+        $this->recordCallable($name, max(1, $node->getStartLine()), $cyclomatic, $cognitive);
+    }
+
+    private function leavePropertyHook(PropertyHook $node): void
+    {
+        if ($node->body === null) {
+            return;
+        }
+
+        $stmts = is_array($node->body) ? $node->body : [new Expression($node->body)];
+        $cyclomatic = $this->cyclomaticCalculator->calculateMethod($stmts);
+        $cognitive = $this->cognitiveCalculator->calculateMethod($stmts, null, isMethod: true);
+        $propName = $this->propertyNameStack !== []
+            ? $this->propertyNameStack[array_key_last($this->propertyNameStack)]
+            : '';
+        $hookName = $node->name->toString();
+        $displayName = $propName !== '' ? sprintf('$%s::%s', $propName, $hookName) : $hookName;
+        $this->recordCallable($displayName, max(1, $node->getStartLine()), $cyclomatic, $cognitive);
     }
 
     public function getAccumulator(): ComplexityAccumulator
