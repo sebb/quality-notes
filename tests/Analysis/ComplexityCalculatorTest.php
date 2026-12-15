@@ -380,6 +380,290 @@ final class ComplexityCalculatorTest extends TestCase
         );
     }
 
+    public function testFirstClassCallablesDoNotAddRecursionPoints(): void
+    {
+        $parser = (new ParserFactory())->createForNewestSupportedVersion();
+        $ast = $parser->parse(<<<'PHP'
+        <?php
+        function fact(int $n): int
+        {
+            $f = fact(...);
+            return $n <= 1 ? 1 : $n * fact($n - 1);
+        }
+        PHP);
+        self::assertNotNull($ast);
+
+        $fn = (new NodeFinder())->findFirstInstanceOf($ast, Function_::class);
+        self::assertInstanceOf(Function_::class, $fn);
+
+        // Ternary (+1) + real recursive call (+1); fact(...) closure adds nothing
+        self::assertSame(
+            2,
+            $this->cognitive->calculateMethod($fn->stmts, $fn->name->toString(), isMethod: false),
+        );
+
+        [, $methodCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function fact(int $n): int
+            {
+                $f = $this->fact(...);
+                return $n <= 1 ? 1 : $n * $this->fact($n - 1);
+            }
+        }
+        PHP);
+        self::assertSame(2, $methodCog);
+
+        [, $staticCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public static function fact(int $n): int
+            {
+                $f = self::fact(...);
+                return $n <= 1 ? 1 : $n * self::fact($n - 1);
+            }
+        }
+        PHP);
+        self::assertSame(2, $staticCog);
+    }
+
+    public function testIndependentBooleanExpressionsDoNotShareChainState(): void
+    {
+        // echo arguments: two separate chains -> 2
+        [, $echoCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c, bool $d): void
+            {
+                echo $a && $b, $c && $d;
+            }
+        }
+        PHP);
+        self::assertSame(2, $echoCog);
+
+        // for condition list: nesting (+1) + two separate chains (+2)
+        [, $forCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c, bool $d): void
+            {
+                for (; $a && $b, $c && $d;) {
+                }
+            }
+        }
+        PHP);
+        self::assertSame(3, $forCog);
+
+        // for init and update lists: two chains each
+        [, $forPartsCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c, bool $d): void
+            {
+                for ($a && $b, $c && $d; ; $a || $b, $c || $d) {
+                }
+            }
+        }
+        PHP);
+        self::assertSame(5, $forPartsCog);
+
+        // match arms: match (+1) + one point per independent arm condition
+        [, $matchCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c): string
+            {
+                return match (true) {
+                    $a && $b => 'ab',
+                    $c && $a => 'ca',
+                    default => 'none',
+                };
+            }
+        }
+        PHP);
+        self::assertSame(3, $matchCog);
+    }
+
+    public function testAlternatingBooleanChainsAndLogicalXor(): void
+    {
+        [$orAndOrCyc, $orAndOrCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c, bool $d): bool
+            {
+                return $a || $b && $c || $d;
+            }
+        }
+        PHP);
+        self::assertSame(4, $orAndOrCyc);
+        self::assertSame(3, $orAndOrCog);
+
+        [$orChainCyc, $orChainCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c): bool
+            {
+                return $a || $b || $c;
+            }
+        }
+        PHP);
+        self::assertSame(3, $orChainCyc);
+        self::assertSame(1, $orChainCog);
+
+        [, $xorSingleCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b): bool
+            {
+                return $a xor $b;
+            }
+        }
+        PHP);
+        self::assertSame(1, $xorSingleCog);
+
+        [, $xorChainCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c): bool
+            {
+                return $a xor $b xor $c;
+            }
+        }
+        PHP);
+        self::assertSame(1, $xorChainCog);
+
+        [, $andXorCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c): bool
+            {
+                return $a && $b xor $c;
+            }
+        }
+        PHP);
+        self::assertSame(2, $andXorCog);
+
+        [, $mixedXorCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c, bool $d): bool
+            {
+                return $a || $b xor $c && $d;
+            }
+        }
+        PHP);
+        self::assertSame(3, $mixedXorCog);
+    }
+
+    public function testBooleanNotAndNestedCallsInBooleanChains(): void
+    {
+        [, $unaryNotCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c): bool
+            {
+                return $a && !$b && $c;
+            }
+        }
+        PHP);
+        self::assertSame(1, $unaryNotCog);
+
+        [, $negatedOrCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c): bool
+            {
+                return !($a || $b) || $c;
+            }
+        }
+        PHP);
+        self::assertSame(2, $negatedOrCog);
+
+        [, $negatedAndCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c): bool
+            {
+                return $a && !($b && $c);
+            }
+        }
+        PHP);
+        self::assertSame(2, $negatedAndCog);
+
+        [, $nestedCallCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $x, bool $y): bool
+            {
+                return $a && foo($x || $y) && $b;
+            }
+        }
+        PHP);
+        self::assertSame(2, $nestedCallCog);
+    }
+
+    public function testPropertyHookAndClassLikeBoundariesDoNotLeakIntoEnclosingMethod(): void
+    {
+        [$ctorCyc, $ctorCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function __construct(
+                public string $name {
+                    set (string $value) {
+                        if ($value !== '') {
+                            $this->name = $value;
+                        }
+                    }
+                },
+            ) {
+            }
+        }
+        PHP);
+        self::assertSame(1, $ctorCyc);
+        self::assertSame(0, $ctorCog);
+
+        [$methodCyc, $methodCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function make(): object
+            {
+                return new class {
+                    public string $label = '' {
+                        set {
+                            $this->label = $value !== '' ? $value : 'default';
+                        }
+                    }
+                };
+            }
+        }
+        PHP);
+        self::assertSame(1, $methodCyc);
+        self::assertSame(0, $methodCog);
+    }
+
+    public function testDirectRecursionIgnoresNonCallNodes(): void
+    {
+        [$cyc, $cog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            private int $recurse = 0;
+
+            public function recurse(int $n): int
+            {
+                $recurse = $this->recurse;
+                if ($n > 0) {
+                    return $this->recurse($n - 1);
+                }
+
+                return $recurse;
+            }
+        }
+        PHP);
+
+        self::assertSame(2, $cyc);
+        self::assertSame(2, $cog);
+    }
+
     /**
      * @return array{int, int}
      */

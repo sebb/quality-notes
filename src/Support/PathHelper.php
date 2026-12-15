@@ -8,7 +8,9 @@ final readonly class PathHelper
 {
     public static function isAbsolute(string $path): bool
     {
-        return str_starts_with($path, '/') || preg_match('/^[a-zA-Z]:[\/\\\\]/', $path) === 1;
+        return str_starts_with($path, '/')
+            || str_starts_with($path, '\\\\')
+            || preg_match('/^[a-zA-Z]:[\/\\\\]/', $path) === 1;
     }
 
     /**
@@ -40,14 +42,84 @@ final readonly class PathHelper
             return [];
         }
 
-        $normalized = rtrim(self::normalizePath($workspaceRoot), '/');
+        $normalized = self::trimTrailingSlashes(self::normalizePath($workspaceRoot));
         $real = realpath($workspaceRoot);
-        $normalizedReal = $real !== false ? rtrim(self::normalizePath($real), '/') : null;
+        $normalizedReal = $real !== false ? self::trimTrailingSlashes(self::normalizePath($real)) : null;
 
         return array_values(array_unique(array_filter(
             [$normalized, $normalizedReal],
             static fn (?string $root): bool => $root !== null && $root !== '',
         )));
+    }
+
+    /**
+     * Return workspace roots with exactly one trailing slash, preserving the filesystem root as "/".
+     *
+     * @return list<string>
+     */
+    public static function resolveWorkspaceRootPrefixes(?string $workspaceRoot): array
+    {
+        $prefixes = array_map(
+            static fn (string $root): string => str_ends_with($root, '/') ? $root : $root . '/',
+            self::resolveWorkspaceRoots($workspaceRoot),
+        );
+
+        return array_values(array_unique($prefixes));
+    }
+
+    /**
+     * @param list<string> $workspaceRoots
+     */
+    public static function stripWorkspaceRoot(string $path, array $workspaceRoots): string
+    {
+        $normalized = self::normalizePath($path);
+
+        foreach ($workspaceRoots as $root) {
+            $stripped = self::stripMatchingRoot($normalized, $root);
+            if ($stripped !== null) {
+                return $stripped;
+            }
+        }
+
+        return $normalized;
+    }
+
+    private static function stripMatchingRoot(string $normalizedPath, string $root): ?string
+    {
+        $normalizedRoot = rtrim(self::normalizePath($root), '/');
+
+        if ($normalizedRoot === '') {
+            return str_starts_with($normalizedPath, '/')
+                ? self::relativeOrDot(ltrim($normalizedPath, '/'))
+                : null;
+        }
+
+        if ($normalizedPath === $normalizedRoot) {
+            return '.';
+        }
+
+        $prefix = $normalizedRoot . '/';
+        if (!str_starts_with($normalizedPath, $prefix)) {
+            return null;
+        }
+
+        return self::relativeOrDot(substr($normalizedPath, strlen($prefix)));
+    }
+
+    private static function relativeOrDot(string $path): string
+    {
+        return $path !== '' ? $path : '.';
+    }
+
+    private static function trimTrailingSlashes(string $path): string
+    {
+        $trimmed = rtrim($path, '/');
+
+        if ($trimmed === '' && str_starts_with($path, '/')) {
+            return '/';
+        }
+
+        return $trimmed;
     }
 
     /**

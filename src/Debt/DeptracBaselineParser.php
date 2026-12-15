@@ -11,7 +11,7 @@ use Sebb\QualityNotes\Support\TextHelper;
 use Symfony\Component\Yaml\Exception\ParseException;
 use Symfony\Component\Yaml\Yaml;
 
-final readonly class DeptracBaselineParser implements BaselineParserInterface
+final readonly class DeptracBaselineParser extends AbstractBaselineParser
 {
     public const string TOOL_SLUG = 'deptrac';
 
@@ -25,10 +25,7 @@ final readonly class DeptracBaselineParser implements BaselineParserInterface
 
     public function parseFile(string $filePath, ?string $workspaceRoot = null): ToolDebtSummary
     {
-        $content = is_file($filePath) ? @file_get_contents($filePath) : false;
-        if ($content === false) {
-            throw new InvalidArgumentException(sprintf('Deptrac baseline file "%s" does not exist or is not readable.', $filePath));
-        }
+        $content = $this->readBaselineFile($filePath, 'Deptrac', $this->maxFileBytes);
 
         return $this->parseYamlContent($content, PathHelper::resolveWorkspaceRoots($workspaceRoot), $filePath);
     }
@@ -38,6 +35,8 @@ final readonly class DeptracBaselineParser implements BaselineParserInterface
      */
     public function parseContent(string $content, string $baselineRelativePath, ?Closure $includeLoader = null): ToolDebtSummary
     {
+        $this->assertContentWithinLimit($content, $baselineRelativePath, 'Deptrac', $this->maxFileBytes);
+
         return $this->parseYamlContent($content, [], $baselineRelativePath);
     }
 
@@ -63,9 +62,7 @@ final readonly class DeptracBaselineParser implements BaselineParserInterface
             $this->accumulateSkipViolations($skipViolations, $workspaceRoots, $sourceLabel, $total, $items);
         }
 
-        ksort($items);
-
-        return new ToolDebtSummary(total: $total, items: $items);
+        return $this->buildToolSummary($total, $items);
     }
 
     /**
@@ -144,10 +141,7 @@ final readonly class DeptracBaselineParser implements BaselineParserInterface
             }
 
             $count = $this->countTargetDependencies($targets, $sourceLabel);
-            if ($count > 0) {
-                $total += $count;
-                $items[$normalizedKey] = ($items[$normalizedKey] ?? 0) + $count;
-            }
+            $this->recordItemCount($total, $items, $normalizedKey, $count);
         }
     }
 
@@ -161,7 +155,12 @@ final readonly class DeptracBaselineParser implements BaselineParserInterface
         }
 
         $trimmed = trim($originKey);
-        $isFileToken = !str_contains($trimmed, '\\') && (str_ends_with($trimmed, '.php') || str_contains($trimmed, '/'));
+        $isFileToken = str_ends_with(strtolower($trimmed), '.php')
+            || str_contains($trimmed, '/')
+            || str_starts_with($trimmed, '\\\\')
+            || preg_match('/^[a-zA-Z]:[\/\\\\]/', $trimmed) === 1
+            || str_starts_with($trimmed, '.\\')
+            || str_starts_with($trimmed, '..\\');
         $normalized = $isFileToken
             ? $this->normalizeFileTokenPath($trimmed, $workspaceRoots)
             : ltrim($trimmed, '\\');
@@ -178,16 +177,7 @@ final readonly class DeptracBaselineParser implements BaselineParserInterface
      */
     private function normalizeFileTokenPath(string $rawPath, array $workspaceRoots): string
     {
-        $normalized = PathHelper::normalizePath($rawPath);
-
-        foreach ($workspaceRoots as $root) {
-            $prefix = $root . '/';
-            if (str_starts_with($normalized, $prefix)) {
-                return substr($normalized, strlen($prefix));
-            }
-        }
-
-        return ltrim($normalized, '/');
+        return ltrim(PathHelper::stripWorkspaceRoot($rawPath, $workspaceRoots), '/');
     }
 
     /**

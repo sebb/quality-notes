@@ -68,7 +68,6 @@ final class SourceAnalyzerTest extends TestCase
             new CyclomaticComplexityCalculator(),
             new CognitiveComplexityCalculator(),
             new TypeCoverageCalculator($nodeFinder),
-            $nodeFinder,
             $parser ?? (new ParserFactory())->createForNewestSupportedVersion(),
         );
     }
@@ -422,5 +421,188 @@ PHP);
         self::assertSame('src/procedural_hotspot.php', $hotspotsByMethod['proceduralAbove15']->path);
         self::assertSame(5, $hotspotsByMethod['proceduralAbove15']->line);
         self::assertSame(16.0, $hotspotsByMethod['proceduralAbove15']->value);
+    }
+
+    public function testAnalyzesPhp84PropertyHooksComplexityAndHotspots(): void
+    {
+        file_put_contents($this->tempDir . '/src/Service/HookedService.php', <<<'PHP'
+        <?php
+
+        declare(strict_types=1);
+
+        namespace App\Service;
+
+        interface HookedContract
+        {
+            public string $abstractHooked { get; set; }
+        }
+
+        final class HookedService implements HookedContract
+        {
+            public string $abstractHooked {
+                get => $this->promoted;
+                set {
+                    $this->promoted = $value;
+                }
+            }
+
+            public function __construct(
+                public string $promoted {
+                    set (string $v) {
+                        if ($v !== '') {
+                            if ($v !== 'a') {
+                                if ($v !== 'b') {
+                                    if ($v !== 'c') {
+                                        if ($v !== 'd') {
+                                            if ($v !== 'e') {
+                                                $this->promoted = $v;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+            ) {
+            }
+        }
+        PHP);
+
+        $result = $this->createAnalyzer()->analyze(['src/Service/HookedService.php'], $this->tempDir);
+
+        // Abstract interface hooks are skipped; concrete callables:
+        // $abstractHooked::get (cyc 1, cog 0), $abstractHooked::set (cyc 1, cog 0), __construct (cyc 1, cog 0), $promoted::set (cyc 7, cog 21)
+        $item = $result->complexity->items['src/Service/HookedService.php'];
+        self::assertSame(4, $item->methods);
+        self::assertSame(7, $item->cyclomatic->max);
+        self::assertSame(21, $item->cognitive->max);
+        self::assertSame(1, $item->cognitive->hotspots);
+
+        self::assertCount(1, $result->metadata->cognitiveHotspots);
+        $hotspot = $result->metadata->cognitiveHotspots[0];
+        self::assertSame('$promoted::set', $hotspot->methodName);
+        self::assertSame('src/Service/HookedService.php', $hotspot->path);
+        self::assertSame(21.0, $hotspot->value);
+    }
+
+    public function testNclocSkipsWhitespaceOnlyInlineHtmlAndCountsNonWhitespaceHtml(): void
+    {
+        file_put_contents($this->tempDir . '/src/whitespace_html.php', "<?php\n\$x = 1;\n?>\n   \n<?php\n\$y = 2;\n");
+        file_put_contents($this->tempDir . '/src/markup_html.php', "<?php\n\$x = 1;\n?>\n<div>hi</div>\n<?php\n\$y = 2;\n");
+
+        $wsResult = $this->createAnalyzer()->analyze(['src/whitespace_html.php'], $this->tempDir);
+        self::assertSame(2, $wsResult->complexity->project->ncloc);
+
+        $markupResult = $this->createAnalyzer()->analyze(['src/markup_html.php'], $this->tempDir);
+        self::assertSame(3, $markupResult->complexity->project->ncloc);
+    }
+
+    public function testWrapsPhpParserErrorWithFailingFilePath(): void
+    {
+        $badFile = $this->tempDir . '/src/Broken.php';
+        file_put_contents($badFile, "<?php\nclass Broken {\n    public function (\n");
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Failed to parse PHP file');
+        $this->expectExceptionMessage('Broken.php');
+        $this->createAnalyzer()->analyze(['src/Broken.php'], $this->tempDir);
+    }
+
+    public function testSingleNamedClassPlusAnonymousClassKeysByNamedClassFqcn(): void
+    {
+        file_put_contents($this->tempDir . '/src/Service/WithAnonymous.php', <<<'PHP'
+        <?php
+
+        declare(strict_types=1);
+
+        namespace App\Service;
+
+        final class WithAnonymous
+        {
+            public function create(): object
+            {
+                return new class {
+                    public function inner(bool $flag): int
+                    {
+                        return $flag ? 1 : 0;
+                    }
+                };
+            }
+        }
+        PHP);
+
+        $result = $this->createAnalyzer()->analyze(['src/Service/WithAnonymous.php'], $this->tempDir);
+
+        self::assertSame(1, $result->complexity->project->classes);
+        self::assertSame(2, $result->complexity->project->methods);
+        self::assertArrayHasKey('App\Service\WithAnonymous', $result->complexity->items);
+        self::assertArrayHasKey('App\Service\WithAnonymous', $result->types->items);
+        self::assertSame(3, $result->complexity->items['App\Service\WithAnonymous']->cyclomatic->total);
+        self::assertSame(1, $result->complexity->items['App\Service\WithAnonymous']->cognitive->total);
+    }
+
+    public function testMergesTypeAndComplexityMetricsAcrossDuplicateClassDefinitions(): void
+    {
+        file_put_contents($this->tempDir . '/src/Service/DuplicateA.php', <<<'PHP'
+        <?php
+
+        declare(strict_types=1);
+
+        namespace App\Service;
+
+        final class SharedClass
+        {
+            public function first(int $a): int
+            {
+                return $a;
+            }
+        }
+        PHP);
+
+        file_put_contents($this->tempDir . '/src/Service/DuplicateB.php', <<<'PHP'
+        <?php
+
+        declare(strict_types=1);
+
+        namespace App\Service;
+
+        final class SharedClass
+        {
+            public function second(mixed $b): string
+            {
+                return (string) $b;
+            }
+        }
+        PHP);
+
+        $result = $this->createAnalyzer()->analyze(['src/Service'], $this->tempDir);
+
+        self::assertArrayHasKey('App\Service\SharedClass', $result->complexity->items);
+        self::assertSame(2, $result->complexity->items['App\Service\SharedClass']->methods);
+        self::assertArrayHasKey('App\Service\SharedClass', $result->types->items);
+        self::assertSame(4, $result->types->items['App\Service\SharedClass']->total);
+        self::assertSame(4, $result->types->items['App\Service\SharedClass']->typed);
+        self::assertSame(1, $result->types->items['App\Service\SharedClass']->mixed);
+    }
+
+    public function testThrowsWhenPhpFileIsUnreadable(): void
+    {
+        $file = $this->tempDir . '/src/Unreadable.php';
+        file_put_contents($file, "<?php\nreturn 1;\n");
+        chmod($file, 0o000);
+
+        if (@file_get_contents($file) !== false) {
+            chmod($file, 0o644);
+            self::markTestSkipped('Current user can read chmod 0000 files.');
+        }
+
+        try {
+            $this->expectException(RuntimeException::class);
+            $this->expectExceptionMessage('Failed to read PHP source file');
+            $this->createAnalyzer()->analyze([$file]);
+        } finally {
+            @chmod($file, 0o644);
+        }
     }
 }

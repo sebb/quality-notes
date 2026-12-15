@@ -47,7 +47,6 @@ final class SnapshotAssemblerTest extends TestCase
                 new CyclomaticComplexityCalculator(),
                 new CognitiveComplexityCalculator(),
                 new TypeCoverageCalculator($nodeFinder),
-                $nodeFinder,
                 (new ParserFactory())->createForNewestSupportedVersion(),
             ),
             new BaselineDebtCollector([
@@ -222,5 +221,74 @@ final class SnapshotAssemblerTest extends TestCase
         self::assertSame(['App\\A' => 1], $snapshot->debt->tools['deptrac']->items);
         self::assertSame(['src/A.php' => 2], $snapshot->debt->tools['phpstan']->items);
         self::assertSame(['src/A.php' => 1, 'src/C.php' => 3], $snapshot->debt->tools['psalm']->items);
+    }
+
+    public function testCombinesCloverAndPhp84SourceWithPropertyHooksAndAnonymousClass(): void
+    {
+        $sourceFile = $this->tempDir . '/src/HookedService.php';
+        file_put_contents(
+            $sourceFile,
+            <<<'PHP'
+            <?php
+
+            declare(strict_types=1);
+
+            namespace App\Service;
+
+            final class HookedService
+            {
+                public string $label {
+                    get => $this->label;
+                    set($value) {
+                        $this->label = trim($value);
+                    }
+                }
+
+                public function makeHelper(): object
+                {
+                    return new class {
+                        public function ping(): int
+                        {
+                            return 1;
+                        }
+                    };
+                }
+            }
+            PHP,
+        );
+
+        $cloverFile = $this->tempDir . '/coverage.xml';
+        file_put_contents(
+            $cloverFile,
+            <<<XML
+            <?xml version="1.0" encoding="UTF-8"?>
+            <coverage generated="1700000000">
+              <project timestamp="1700000000">
+                <file name="{$sourceFile}">
+                  <class name="App\\Service\\HookedService" namespace="App\\Service">
+                    <metrics complexity="3" methods="2" coveredmethods="2" conditionals="0" coveredconditionals="0" statements="4" coveredstatements="4" elements="6" coveredelements="6"/>
+                  </class>
+                  <class name="App\\Service\\HookedService@anonymous/src/HookedService.php:18\$0" namespace="App\\Service">
+                    <metrics complexity="1" methods="1" coveredmethods="1" conditionals="0" coveredconditionals="0" statements="1" coveredstatements="1" elements="2" coveredelements="2"/>
+                  </class>
+                  <metrics loc="25" ncloc="18" classes="2" methods="3" coveredmethods="3" conditionals="0" coveredconditionals="0" statements="5" coveredstatements="5" elements="8" coveredelements="8"/>
+                </file>
+                <metrics files="1" loc="25" ncloc="18" classes="2" methods="3" coveredmethods="3" conditionals="0" coveredconditionals="0" statements="5" coveredstatements="5" elements="8" coveredelements="8"/>
+              </project>
+            </coverage>
+            XML,
+        );
+
+        $snapshot = $this->createAssembler()->collect($cloverFile, ['src'], $this->tempDir);
+
+        self::assertNotNull($snapshot->coverage);
+        self::assertNotNull($snapshot->complexity);
+        self::assertNotNull($snapshot->types);
+
+        self::assertSame(['App\Service\HookedService'], array_keys($snapshot->coverage->items));
+        self::assertSame(['App\Service\HookedService'], array_keys($snapshot->complexity->items));
+        self::assertSame(['App\Service\HookedService'], array_keys($snapshot->types->items));
+        self::assertSame(100.0, $snapshot->types->project->percentage);
+        self::assertSame(7, $snapshot->metadata->itemLocations['App\Service\HookedService']->line ?? null);
     }
 }

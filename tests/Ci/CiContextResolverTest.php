@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Sebb\QualityNotes\Ci\CiContext;
 use Sebb\QualityNotes\Ci\CiContextResolver;
 use Sebb\QualityNotes\Ci\CiProvider;
+use Sebb\QualityNotes\Ci\GitRemoteAuthFactory;
 use Sebb\QualityNotes\Git\GitAuthor;
 use Sebb\QualityNotes\Git\GitRemoteAuth;
 
@@ -23,8 +24,8 @@ final class CiContextResolverTest extends TestCase
         self::assertSame('main', $context->baseBranch);
         self::assertFalse($context->isDefaultBranchPush);
         self::assertNull($context->pullRequestId);
-        self::assertNull($context->commentToken);
-        self::assertNull($context->gitPushToken);
+        self::assertNull($context->getCommentToken());
+        self::assertNull($context->getGitPushToken());
         self::assertNull($context->fallbackAuthor);
     }
 
@@ -68,8 +69,8 @@ final class CiContextResolverTest extends TestCase
         self::assertSame('42', $context->pullRequestId);
         self::assertSame('https://gitlab.example.com:8443/api/v4', $context->apiBaseUrl);
         self::assertSame('222', $context->repositoryId);
-        self::assertNull($context->commentToken);
-        self::assertSame('job-token-xyz', $context->gitPushToken);
+        self::assertNull($context->getCommentToken());
+        self::assertSame('job-token-xyz', $context->getGitPushToken());
         self::assertSame('https://gitlab.example.com:8443/upstream/project', $context->gitProjectUrl);
         self::assertSame('https://gitlab.example.com:8443/fork/project/-/jobs/99', $context->runUrl);
         self::assertEquals(new GitAuthor('gitlab-ci', 'gitlab-ci@users.noreply.gitlab.example.com'), $context->fallbackAuthor);
@@ -107,8 +108,8 @@ final class CiContextResolverTest extends TestCase
         self::assertTrue($context->isDefaultBranchPush);
         self::assertNull($context->pullRequestId);
         self::assertSame('55', $context->repositoryId);
-        self::assertSame('glpat-secret', $context->commentToken);
-        self::assertSame('glpat-secret', $context->gitPushToken);
+        self::assertSame('glpat-secret', $context->getCommentToken());
+        self::assertSame('glpat-secret', $context->getGitPushToken());
         self::assertSame('https://gitlab.com/sebb/quality-notes', $context->gitProjectUrl);
     }
 
@@ -125,13 +126,13 @@ final class CiContextResolverTest extends TestCase
         $authFromClean = $gitLabContext->buildGitRemoteAuth('https://gitlab.example.com/org/repo.git');
         self::assertInstanceOf(GitRemoteAuth::class, $authFromClean);
         self::assertSame('https://gitlab.example.com/org/repo.git', $authFromClean->remoteUrl);
-        self::assertSame('Basic ' . base64_encode('gitlab-ci-token:tok+en/123'), $authFromClean->authorizationHeader);
-        self::assertSame('tok+en/123', $authFromClean->secretToRedact);
+        self::assertSame('Basic ' . base64_encode('gitlab-ci-token:tok+en/123'), $authFromClean->getAuthorizationHeader());
+        self::assertSame('tok+en/123', $authFromClean->getSecretToRedact());
         self::assertSame([
             'GIT_CONFIG_COUNT' => '1',
             'GIT_CONFIG_KEY_0' => 'http.https://gitlab.example.com/org/repo.git.extraHeader',
             'GIT_CONFIG_VALUE_0' => 'Authorization: Basic ' . base64_encode('gitlab-ci-token:tok+en/123'),
-        ], $authFromClean->toGitEnv());
+        ], $authFromClean->toGitEnv([]));
 
         $authStrippedUserInfo = $gitLabContext->buildGitRemoteAuth('https://gitlab-ci-token:old@gitlab.example.com:8443/org/repo.git');
         self::assertInstanceOf(GitRemoteAuth::class, $authStrippedUserInfo);
@@ -162,6 +163,93 @@ final class CiContextResolverTest extends TestCase
             gitPushToken: 'secret',
         );
         self::assertNull($gitHubContext->buildGitRemoteAuth('https://github.com/org/repo.git'));
+
+        $factory = new GitRemoteAuthFactory();
+        $fromFactory = $factory->createFromCiContext($gitLabContext, 'https://user:old@gitlab.example.com/org/repo.git');
+        self::assertInstanceOf(GitRemoteAuth::class, $fromFactory);
+        self::assertSame('https://gitlab.example.com/org/repo.git', $fromFactory->remoteUrl);
+        self::assertSame('tok+en/123', $fromFactory->getSecretToRedact());
+        self::assertNull($factory->createFromCiContext($gitHubContext, 'https://github.com/org/repo.git'));
+    }
+
+    public function testKeepsSensitiveTokensOutOfEveryDumpFormat(): void
+    {
+        $contextWithSecrets = new CiContext(
+            provider: CiProvider::GitLab,
+            baseBranch: 'main',
+            isDefaultBranchPush: false,
+            commentToken: 'glpat-secret-comment',
+            gitPushToken: 'glpat-secret-push',
+        );
+
+        self::assertSame('glpat-secret-comment', $contextWithSecrets->getCommentToken());
+        self::assertSame('glpat-secret-push', $contextWithSecrets->getGitPushToken());
+
+        ob_start();
+        var_dump($contextWithSecrets);
+        $dumps = [
+            print_r($contextWithSecrets, true),
+            var_export($contextWithSecrets, true),
+            json_encode($contextWithSecrets, JSON_THROW_ON_ERROR),
+            (string) ob_get_clean(),
+        ];
+        foreach ($dumps as $dumped) {
+            self::assertStringNotContainsString('glpat-secret-comment', $dumped);
+            self::assertStringNotContainsString('glpat-secret-push', $dumped);
+        }
+
+        $contextWithNulls = new CiContext(
+            provider: CiProvider::GitHub,
+            baseBranch: 'main',
+            isDefaultBranchPush: false,
+            commentToken: null,
+            gitPushToken: '',
+        );
+
+        self::assertNull($contextWithNulls->getCommentToken());
+        self::assertSame('', $contextWithNulls->getGitPushToken());
+    }
+
+    public function testDoesNotTreatGitHubTagPushMatchingDefaultBranchAsDefaultBranchPush(): void
+    {
+        $resolver = new CiContextResolver();
+
+        $tagByType = $resolver->resolve(env: [
+            'GITHUB_ACTIONS' => 'true',
+            'GITHUB_EVENT_NAME' => 'push',
+            'GITHUB_REF_NAME' => 'main',
+            'GITHUB_REF_TYPE' => 'tag',
+        ]);
+        self::assertFalse($tagByType->isDefaultBranchPush);
+
+        $tagByRef = $resolver->resolve(env: [
+            'GITHUB_ACTIONS' => 'true',
+            'GITHUB_EVENT_NAME' => 'push',
+            'GITHUB_REF_NAME' => 'main',
+            'GITHUB_REF' => 'refs/tags/main',
+        ]);
+        self::assertFalse($tagByRef->isDefaultBranchPush);
+
+        $tagWithOverride = $resolver->resolve(
+            requestedProvider: CiProvider::GitHub,
+            baseBranchOverride: 'v1.0.0',
+            env: [
+                'GITHUB_EVENT_NAME' => 'push',
+                'GITHUB_REF_NAME' => 'v1.0.0',
+                'GITHUB_REF_TYPE' => 'tag',
+                'GITHUB_REF' => 'refs/tags/v1.0.0',
+            ],
+        );
+        self::assertFalse($tagWithOverride->isDefaultBranchPush);
+
+        $branchPush = $resolver->resolve(env: [
+            'GITHUB_ACTIONS' => 'true',
+            'GITHUB_EVENT_NAME' => 'push',
+            'GITHUB_REF_NAME' => 'main',
+            'GITHUB_REF_TYPE' => 'branch',
+            'GITHUB_REF' => 'refs/heads/main',
+        ]);
+        self::assertTrue($branchPush->isDefaultBranchPush);
     }
 
     public function testResolvesGitHubPullRequestAndRepositoryDefaultBranchFromEventFile(): void
@@ -190,7 +278,7 @@ final class CiContextResolverTest extends TestCase
             self::assertSame('main', $fromEvent->baseBranch);
             self::assertFalse($fromEvent->isDefaultBranchPush);
             self::assertSame('77', $fromEvent->pullRequestId);
-            self::assertSame('ghp_123', $fromEvent->commentToken);
+            self::assertSame('ghp_123', $fromEvent->getCommentToken());
             self::assertSame('/tmp/summary.md', $fromEvent->stepSummaryPath);
             self::assertSame('https://github.com/sebb/quality-notes/actions/runs/456', $fromEvent->runUrl);
             self::assertEquals(
@@ -213,7 +301,7 @@ final class CiContextResolverTest extends TestCase
                 'GITHUB_TOKEN' => 'tok_fallback',
             ]);
             self::assertSame('88', $fromRef->pullRequestId);
-            self::assertSame('tok_fallback', $fromRef->commentToken);
+            self::assertSame('tok_fallback', $fromRef->getCommentToken());
 
             $fromPush = $resolver->resolve(
                 requestedProvider: CiProvider::GitHub,
@@ -244,7 +332,22 @@ final class CiContextResolverTest extends TestCase
                 'GITHUB_ACTIONS' => 'true',
                 'GITHUB_EVENT_PATH' => $eventFile,
             ])->pullRequestId);
+
+            file_put_contents($eventFile, json_encode(['pull_request' => ['number' => "5\n"]], JSON_THROW_ON_ERROR));
+            self::assertNull($resolver->resolve(env: [
+                'GITHUB_ACTIONS' => 'true',
+                'GITHUB_EVENT_PATH' => $eventFile,
+            ])->pullRequestId);
+
+            chmod($eventFile, 0000);
+            if (!is_readable($eventFile)) {
+                self::assertNull($resolver->resolve(env: [
+                    'GITHUB_ACTIONS' => 'true',
+                    'GITHUB_EVENT_PATH' => $eventFile,
+                ])->pullRequestId);
+            }
         } finally {
+            @chmod($eventFile, 0600);
             @unlink($eventFile);
         }
     }

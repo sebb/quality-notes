@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Sebb\QualityNotes\Config\ProjectConfig;
 use Sebb\QualityNotes\Config\ProjectConfigLoader;
+use Sebb\QualityNotes\Diff\QualityGates;
 use Sebb\QualityNotes\Git\BaselineResolutionStrategy;
 use Sebb\QualityNotes\Git\GitNotesStorage;
 use Sebb\QualityNotes\Tests\Support\TestContainerFactory;
@@ -110,7 +111,7 @@ final class ProjectConfigLoaderTest extends TestCase
         self::assertSame($realBase . '/build/report.md', $config->resolveMarkdownOut(null));
         self::assertSame('/tmp/report.md', $config->resolveMarkdownOut('/tmp/report.md'));
 
-        $defaultGates = $config->resolveGates(null, null, null, null, null, null, null, null);
+        $defaultGates = $config->resolveGates(new QualityGates());
         self::assertSame(85.0, $defaultGates->failUnder);
         self::assertSame(0.5, $defaultGates->maxDrop);
         self::assertSame(25.0, $defaultGates->maxCrap);
@@ -122,7 +123,18 @@ final class ProjectConfigLoaderTest extends TestCase
         self::assertSame(2, $defaultGates->maxMixedTypes);
         self::assertSame(0, $defaultGates->maxMixedTypesIncrease);
 
-        $overriddenGates = $config->resolveGates(90.0, 0.0, 30.0, 12, 0, 98.0, 0.0, 80.0, 0, 1);
+        $overriddenGates = $config->resolveGates(new QualityGates(
+            failUnder: 90.0,
+            maxDrop: 0.0,
+            maxCrap: 30.0,
+            maxCognitiveComplexity: 12,
+            maxComplexityIncrease: 0,
+            minTypeCoverage: 98.0,
+            maxTypeCoverageDrop: 0.0,
+            newFileCoverageThreshold: 80.0,
+            maxMixedTypes: 0,
+            maxMixedTypesIncrease: 1,
+        ));
         self::assertSame(90.0, $overriddenGates->failUnder);
         self::assertSame(0.0, $overriddenGates->maxDrop);
         self::assertSame(30.0, $overriddenGates->maxCrap);
@@ -226,7 +238,7 @@ final class ProjectConfigLoaderTest extends TestCase
         self::assertSame(['phpstan' => [$realBase . '/phpstan-baseline.neon']], $config->resolveBaselines([]));
         self::assertSame(['phpstan' => ['custom.neon']], $config->resolveBaselines(['phpstan' => ['custom.neon']]));
 
-        $gates = $config->resolveGates(null, null, null, null, null, null, null, null);
+        $gates = $config->resolveGates(new QualityGates());
         self::assertSame(10, $gates->maxDebt);
         self::assertSame(0, $gates->maxDebtIncrease);
 

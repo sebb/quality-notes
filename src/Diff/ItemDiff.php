@@ -20,14 +20,7 @@ final readonly class ItemDiff
         public ?ItemMetrics $baseline,
         public ?ItemMetrics $current,
     ) {
-        $basePct = $baseline->percentage ?? 0.0;
-        $currPct = $current->percentage ?? 0.0;
-
-        $this->percentageDelta = match ($type) {
-            ItemChangeType::Added => $currPct,
-            ItemChangeType::Removed => -$basePct,
-            ItemChangeType::Modified => round($currPct - $basePct, 2),
-        };
+        $this->percentageDelta = $type->calculatePercentageDelta($baseline?->percentage, $current?->percentage);
 
         $this->statementsDelta = ($current->statements ?? 0) - ($baseline->statements ?? 0);
         $this->coveredDelta = ($current->covered ?? 0) - ($baseline->covered ?? 0);

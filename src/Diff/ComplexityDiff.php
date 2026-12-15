@@ -29,7 +29,9 @@ final readonly class ComplexityDiff
         if ($baseline !== null) {
             $this->cognitiveMaxDelta = $current->project->cognitive->max - $baseline->project->cognitive->max;
             $this->cognitiveAvgDelta = round($current->project->cognitive->avg - $baseline->project->cognitive->avg, 2);
-            $this->cognitiveHotspotsDelta = ($current->project->cognitive->hotspots ?? 0) - ($baseline->project->cognitive->hotspots ?? 0);
+            $this->cognitiveHotspotsDelta = ($baseline->project->cognitive->hotspots !== null && $current->project->cognitive->hotspots !== null)
+                ? $current->project->cognitive->hotspots - $baseline->project->cognitive->hotspots
+                : null;
             $this->cyclomaticMaxDelta = $current->project->cyclomatic->max - $baseline->project->cyclomatic->max;
             $this->cyclomaticAvgDelta = round($current->project->cyclomatic->avg - $baseline->project->cyclomatic->avg, 2);
             $this->nclocDelta = $current->project->ncloc - $baseline->project->ncloc;

@@ -16,8 +16,11 @@ use Sebb\QualityNotes\Coverage\ItemMetrics;
 use Sebb\QualityNotes\Debt\DebtSummary;
 use Sebb\QualityNotes\Debt\ToolDebtSummary;
 use Sebb\QualityNotes\Serializer\QualitySerializer;
+use Sebb\QualityNotes\Snapshot\ItemLocation;
+use Sebb\QualityNotes\Snapshot\MethodHotspot;
 use Sebb\QualityNotes\Snapshot\MetricSection;
 use Sebb\QualityNotes\Snapshot\QualitySnapshot;
+use Sebb\QualityNotes\Snapshot\SourceMetadata;
 use Sebb\QualityNotes\Types\TypeBucket;
 use Sebb\QualityNotes\Types\TypeCoverageMetrics;
 use Sebb\QualityNotes\Types\TypeCoverageSummary;
@@ -407,5 +410,170 @@ final class QualitySnapshotTest extends TestCase
 
         $emptyToolsDebt = new QualitySnapshot(debt: new DebtSummary());
         self::assertSame('debt 0', $emptyToolsDebt->formatSummary());
+    }
+
+    public function testFormatSummaryRendersComplexityAndTypesIndependently(): void
+    {
+        $complexityOnly = new QualitySnapshot(
+            complexity: new ComplexitySummary(new ComplexityProjectMetrics(
+                files: 1,
+                classes: 1,
+                methods: 2,
+                ncloc: 20,
+                cyclomatic: new ComplexityDistribution(total: 4, avg: 2.0, max: 3),
+                cognitive: new ComplexityDistribution(total: 7, avg: 3.5, max: 5, hotspots: 0),
+            )),
+        );
+        self::assertSame('cognitive max 5 / avg 3.50', $complexityOnly->formatSummary());
+
+        $typesOnly = new QualitySnapshot(
+            types: new TypeCoverageSummary(new TypeCoverageMetrics(
+                typed: 8,
+                total: 10,
+                params: new TypeBucket(4, 5),
+                returns: new TypeBucket(4, 5),
+                properties: new TypeBucket(0, 0),
+                constants: new TypeBucket(0, 0),
+            )),
+        );
+        self::assertSame('types 80.00% (8/10)', $typesOnly->formatSummary());
+
+        $typesWithMixed = new QualitySnapshot(
+            types: new TypeCoverageSummary(new TypeCoverageMetrics(
+                typed: 8,
+                total: 10,
+                params: new TypeBucket(4, 5, mixed: 1),
+                returns: new TypeBucket(4, 5, mixed: 1),
+                properties: new TypeBucket(0, 0),
+                constants: new TypeBucket(0, 0),
+                mixed: 2,
+            )),
+        );
+        self::assertSame('types 80.00% (8/10, 2 mixed)', $typesWithMixed->formatSummary());
+
+        $combined = $complexityOnly->merge($typesWithMixed);
+        self::assertSame('cognitive max 5 / avg 3.50; types 80.00% (8/10, 2 mixed)', $combined->formatSummary());
+    }
+
+    public function testCoverageOnlyMergePrefersIncomingLocationsWhileKeepingAstPrecedence(): void
+    {
+        $coverageA = new QualitySnapshot(
+            coverage: new CoverageSummary(new ItemMetrics(statements: 10, covered: 8)),
+            metadata: new SourceMetadata(itemLocations: [
+                'App\Moved' => new ItemLocation('old/path.php', 1),
+                'App\ExistingOnly' => new ItemLocation('existing/path.php', 1),
+            ]),
+        );
+        $coverageB = new QualitySnapshot(
+            coverage: new CoverageSummary(new ItemMetrics(statements: 10, covered: 9)),
+            metadata: new SourceMetadata(itemLocations: [
+                'App\Moved' => new ItemLocation('new/path.php', 1),
+                'App\IncomingOnly' => new ItemLocation('incoming/path.php', 1),
+            ]),
+        );
+
+        $merged = $coverageA->merge($coverageB);
+        self::assertSame('new/path.php', $merged->metadata->itemLocations['App\Moved']->path);
+        self::assertSame('existing/path.php', $merged->metadata->itemLocations['App\ExistingOnly']->path);
+        self::assertSame('incoming/path.php', $merged->metadata->itemLocations['App\IncomingOnly']->path);
+
+        $ast = new QualitySnapshot(
+            complexity: new ComplexitySummary(new ComplexityProjectMetrics(
+                files: 1,
+                classes: 1,
+                methods: 1,
+                ncloc: 10,
+                cyclomatic: new ComplexityDistribution(total: 1, avg: 1.0, max: 1),
+                cognitive: new ComplexityDistribution(total: 0, avg: 0.0, max: 0, hotspots: 0),
+            )),
+            metadata: new SourceMetadata(itemLocations: [
+                'App\Moved' => new ItemLocation('ast/path.php', 7),
+            ]),
+        );
+
+        $astThenCoverage = $ast->merge($coverageB);
+        self::assertSame('ast/path.php', $astThenCoverage->metadata->itemLocations['App\Moved']->path);
+        self::assertSame(7, $astThenCoverage->metadata->itemLocations['App\Moved']->line);
+        self::assertSame('incoming/path.php', $astThenCoverage->metadata->itemLocations['App\IncomingOnly']->path);
+
+        $coverageThenAst = $coverageB->merge($ast);
+        self::assertSame('ast/path.php', $coverageThenAst->metadata->itemLocations['App\Moved']->path);
+        self::assertSame(7, $coverageThenAst->metadata->itemLocations['App\Moved']->line);
+        self::assertSame('incoming/path.php', $coverageThenAst->metadata->itemLocations['App\IncomingOnly']->path);
+    }
+
+    public function testMergePreservesMetadataAndPrefersExactAstLocations(): void
+    {
+        $crapHotspot = new MethodHotspot('App\Foo', 'bar', 'src/Foo.php', 12, 35.0);
+        $cognitiveHotspot = new MethodHotspot('App\Foo', 'baz', 'src/Foo.php', 24, 18.0);
+
+        $coverageOnly = new QualitySnapshot(
+            coverage: new CoverageSummary(new ItemMetrics(statements: 20, covered: 15)),
+            metadata: new SourceMetadata(
+                itemLocations: [
+                    'App\Foo' => new ItemLocation('src/Foo.php', 1),
+                    'App\CoverageOnly' => new ItemLocation('src/CoverageOnly.php', 1),
+                ],
+                crapHotspots: [$crapHotspot],
+            ),
+        );
+
+        $astOnly = new QualitySnapshot(
+            complexity: new ComplexitySummary(new ComplexityProjectMetrics(
+                files: 1,
+                classes: 1,
+                methods: 2,
+                ncloc: 30,
+                cyclomatic: new ComplexityDistribution(total: 5, avg: 2.5, max: 3),
+                cognitive: new ComplexityDistribution(total: 18, avg: 9.0, max: 18, hotspots: 1),
+            )),
+            metadata: new SourceMetadata(
+                itemLocations: [
+                    'App\Foo' => new ItemLocation('src/Foo.php', 7),
+                    'App\AstOnly' => new ItemLocation('src/AstOnly.php', 5),
+                ],
+                cognitiveHotspots: [$cognitiveHotspot],
+            ),
+        );
+
+        // Merging coverage -> AST and AST -> coverage both prefer AST line 7 for App\Foo
+        foreach ([$coverageOnly->merge($astOnly), $astOnly->merge($coverageOnly)] as $merged) {
+            self::assertSame(7, $merged->metadata->itemLocations['App\Foo']->line);
+            self::assertSame(1, $merged->metadata->itemLocations['App\CoverageOnly']->line);
+            self::assertSame(5, $merged->metadata->itemLocations['App\AstOnly']->line);
+            self::assertSame([$cognitiveHotspot], $merged->metadata->cognitiveHotspots);
+            self::assertSame([$crapHotspot], $merged->metadata->crapHotspots);
+        }
+
+        // Overwriting coverage replaces stale crapHotspots while keeping cognitiveHotspots
+        $newCrapHotspot = new MethodHotspot('App\Foo', 'qux', 'src/Foo.php', 40, 42.0);
+        $updatedCoverage = new QualitySnapshot(
+            coverage: new CoverageSummary(new ItemMetrics(statements: 20, covered: 18)),
+            metadata: new SourceMetadata(
+                itemLocations: ['App\Foo' => new ItemLocation('src/Foo.php', 1)],
+                crapHotspots: [$newCrapHotspot],
+            ),
+        );
+
+        $combined = $coverageOnly->merge($astOnly);
+        $reMerged = $combined->merge($updatedCoverage);
+        self::assertSame(7, $reMerged->metadata->itemLocations['App\Foo']->line);
+        self::assertSame([$cognitiveHotspot], $reMerged->metadata->cognitiveHotspots);
+        self::assertSame([$newCrapHotspot], $reMerged->metadata->crapHotspots);
+
+        // Overwriting complexity replaces stale cognitiveHotspots while keeping crapHotspots
+        $newCognitiveHotspot = new MethodHotspot('App\Foo', 'next', 'src/Foo.php', 50, 21.0);
+        $updatedAst = new QualitySnapshot(
+            complexity: $astOnly->complexity,
+            metadata: new SourceMetadata(
+                itemLocations: ['App\Foo' => new ItemLocation('src/Foo.php', 9)],
+                cognitiveHotspots: [$newCognitiveHotspot],
+            ),
+        );
+
+        $reMergedAst = $reMerged->merge($updatedAst);
+        self::assertSame(9, $reMergedAst->metadata->itemLocations['App\Foo']->line);
+        self::assertSame([$newCognitiveHotspot], $reMergedAst->metadata->cognitiveHotspots);
+        self::assertSame([$newCrapHotspot], $reMergedAst->metadata->crapHotspots);
     }
 }

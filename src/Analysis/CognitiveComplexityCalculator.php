@@ -11,6 +11,8 @@ use PhpParser\Node\Expr\BinaryOp\BooleanAnd;
 use PhpParser\Node\Expr\BinaryOp\BooleanOr;
 use PhpParser\Node\Expr\BinaryOp\LogicalAnd;
 use PhpParser\Node\Expr\BinaryOp\LogicalOr;
+use PhpParser\Node\Expr\BinaryOp\LogicalXor;
+use PhpParser\Node\Expr\BooleanNot;
 use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\Match_;
@@ -20,11 +22,12 @@ use PhpParser\Node\Expr\Ternary;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
+use PhpParser\Node\PropertyHook;
 use PhpParser\Node\Scalar\Int_;
 use PhpParser\Node\Stmt;
 use PhpParser\Node\Stmt\Break_;
 use PhpParser\Node\Stmt\Catch_;
-use PhpParser\Node\Stmt\Class_;
+use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\Continue_;
 use PhpParser\Node\Stmt\Do_;
 use PhpParser\Node\Stmt\Else_;
@@ -43,7 +46,18 @@ final readonly class CognitiveComplexityCalculator
      */
     public function calculateMethod(array $stmts, ?string $functionName = null, bool $isMethod = true): int
     {
-        return $this->visitNodes($stmts, nesting: 0, functionName: $functionName, isMethod: $isMethod, lastBooleanKind: null);
+        return $this->visitSubtree($stmts, nesting: 0, functionName: $functionName, isMethod: $isMethod);
+    }
+
+    private function visitSubtree(
+        mixed $value,
+        int $nesting,
+        ?string $functionName,
+        bool $isMethod,
+    ): int {
+        $lastBooleanKind = null;
+
+        return $this->visitValue($value, $nesting, $functionName, $isMethod, $lastBooleanKind);
     }
 
     private function visitValue(
@@ -51,7 +65,7 @@ final readonly class CognitiveComplexityCalculator
         int $nesting,
         ?string $functionName,
         bool $isMethod,
-        ?string $lastBooleanKind,
+        ?string &$lastBooleanKind,
     ): int {
         if ($value instanceof Node) {
             return $this->visitNode($value, $nesting, $functionName, $isMethod, $lastBooleanKind);
@@ -72,11 +86,14 @@ final readonly class CognitiveComplexityCalculator
         int $nesting,
         ?string $functionName,
         bool $isMethod,
-        ?string $lastBooleanKind,
+        ?string &$lastBooleanKind,
     ): int {
         $score = 0;
 
         foreach ($nodes as $node) {
+            // Each sibling is an independent expression: a boolean chain ends at
+            // the array boundary (e.g. comma-separated for(;;) conditions).
+            $lastBooleanKind = null;
             $score += $this->visitValue($node, $nesting, $functionName, $isMethod, $lastBooleanKind);
         }
 
@@ -88,47 +105,104 @@ final readonly class CognitiveComplexityCalculator
         int $nesting,
         ?string $functionName,
         bool $isMethod,
-        ?string $lastBooleanKind,
+        ?string &$lastBooleanKind,
+    ): int {
+        if ($node instanceof ClassLike || $node instanceof Function_ || $node instanceof PropertyHook) {
+            return 0;
+        }
+
+        return match ($node::class) {
+            If_::class, Switch_::class, Match_::class, For_::class, Foreach_::class,
+            While_::class, Do_::class, Catch_::class, Ternary::class => $this->visitControlStructure($node, $nesting, $functionName, $isMethod),
+            Closure::class, ArrowFunction::class => $this->visitClosureLike($node, $nesting, $functionName, $isMethod),
+            Goto_::class, Break_::class, Continue_::class => $this->visitTrivialNode($node),
+            BooleanAnd::class, LogicalAnd::class, BooleanOr::class, LogicalOr::class,
+            LogicalXor::class, BooleanNot::class => $this->visitBooleanNode($node, $nesting, $functionName, $isMethod, $lastBooleanKind),
+            MethodCall::class, StaticCall::class, FuncCall::class => $this->visitCallNode($node, $nesting, $functionName, $isMethod),
+            default => $this->visitDefaultNode($node, $nesting, $functionName, $isMethod),
+        };
+    }
+
+    private function visitControlStructure(
+        If_|Switch_|Match_|For_|Foreach_|While_|Do_|Catch_|Ternary $node,
+        int $nesting,
+        ?string $functionName,
+        bool $isMethod,
     ): int {
         return match ($node::class) {
             If_::class => $this->visitIf($node, $nesting, $functionName, $isMethod, isElseIf: false),
             Switch_::class => 1 + $nesting
-                + $this->visitValue($node->cond, $nesting, $functionName, $isMethod, null)
-                + $this->visitValue($node->cases, $nesting + 1, $functionName, $isMethod, null),
+                + $this->visitSubtree($node->cond, $nesting, $functionName, $isMethod)
+                + $this->visitSubtree($node->cases, $nesting + 1, $functionName, $isMethod),
             Match_::class => 1 + $nesting
-                + $this->visitValue($node->cond, $nesting, $functionName, $isMethod, null)
-                + $this->visitValue($node->arms, $nesting + 1, $functionName, $isMethod, null),
+                + $this->visitSubtree($node->cond, $nesting, $functionName, $isMethod)
+                + $this->visitSubtree($node->arms, $nesting + 1, $functionName, $isMethod),
             For_::class => 1 + $nesting
-                + $this->visitValue($node->init, $nesting, $functionName, $isMethod, null)
-                + $this->visitValue($node->cond, $nesting, $functionName, $isMethod, null)
-                + $this->visitValue($node->loop, $nesting, $functionName, $isMethod, null)
-                + $this->visitValue($node->stmts, $nesting + 1, $functionName, $isMethod, null),
+                + $this->visitSubtree($node->init, $nesting, $functionName, $isMethod)
+                + $this->visitSubtree($node->cond, $nesting, $functionName, $isMethod)
+                + $this->visitSubtree($node->loop, $nesting, $functionName, $isMethod)
+                + $this->visitSubtree($node->stmts, $nesting + 1, $functionName, $isMethod),
             Foreach_::class => 1 + $nesting
-                + $this->visitValue($node->expr, $nesting, $functionName, $isMethod, null)
-                + $this->visitValue($node->keyVar, $nesting, $functionName, $isMethod, null)
-                + $this->visitValue($node->valueVar, $nesting, $functionName, $isMethod, null)
-                + $this->visitValue($node->stmts, $nesting + 1, $functionName, $isMethod, null),
+                + $this->visitSubtree($node->expr, $nesting, $functionName, $isMethod)
+                + $this->visitSubtree($node->keyVar, $nesting, $functionName, $isMethod)
+                + $this->visitSubtree($node->valueVar, $nesting, $functionName, $isMethod)
+                + $this->visitSubtree($node->stmts, $nesting + 1, $functionName, $isMethod),
             While_::class => 1 + $nesting
-                + $this->visitValue($node->cond, $nesting, $functionName, $isMethod, null)
-                + $this->visitValue($node->stmts, $nesting + 1, $functionName, $isMethod, null),
+                + $this->visitSubtree($node->cond, $nesting, $functionName, $isMethod)
+                + $this->visitSubtree($node->stmts, $nesting + 1, $functionName, $isMethod),
             Do_::class => 1 + $nesting
-                + $this->visitValue($node->stmts, $nesting + 1, $functionName, $isMethod, null)
-                + $this->visitValue($node->cond, $nesting, $functionName, $isMethod, null),
+                + $this->visitSubtree($node->stmts, $nesting + 1, $functionName, $isMethod)
+                + $this->visitSubtree($node->cond, $nesting, $functionName, $isMethod),
             Catch_::class => 1 + $nesting
-                + $this->visitValue($node->stmts, $nesting + 1, $functionName, $isMethod, null),
+                + $this->visitSubtree($node->stmts, $nesting + 1, $functionName, $isMethod),
             Ternary::class => 1 + $nesting
-                + $this->visitValue($node->cond, $nesting, $functionName, $isMethod, null)
-                + $this->visitValue($node->if, $nesting + 1, $functionName, $isMethod, null)
-                + $this->visitValue($node->else, $nesting + 1, $functionName, $isMethod, null),
-            Closure::class => $this->visitValue($node->stmts, $nesting + 1, $functionName, $isMethod, null),
-            ArrowFunction::class => $this->visitValue($node->expr, $nesting + 1, $functionName, $isMethod, null),
-            Class_::class, Function_::class => 0,
-            Goto_::class => 1,
-            Break_::class, Continue_::class => $node->num instanceof Int_ && $node->num->value > 1 ? 1 : 0,
-            BooleanAnd::class, LogicalAnd::class => $this->visitBooleanOp($node, 'and', $nesting, $functionName, $isMethod, $lastBooleanKind),
-            BooleanOr::class, LogicalOr::class => $this->visitBooleanOp($node, 'or', $nesting, $functionName, $isMethod, $lastBooleanKind),
-            default => $this->visitDefaultNode($node, $nesting, $functionName, $isMethod),
+                + $this->visitSubtree($node->cond, $nesting, $functionName, $isMethod)
+                + $this->visitSubtree($node->if, $nesting + 1, $functionName, $isMethod)
+                + $this->visitSubtree($node->else, $nesting + 1, $functionName, $isMethod),
+            default => 0,
         };
+    }
+
+    private function visitClosureLike(
+        Closure|ArrowFunction $node,
+        int $nesting,
+        ?string $functionName,
+        bool $isMethod,
+    ): int {
+        return match ($node::class) {
+            Closure::class => $this->visitSubtree($node->stmts, $nesting + 1, $functionName, $isMethod),
+            ArrowFunction::class => $this->visitSubtree($node->expr, $nesting + 1, $functionName, $isMethod),
+            default => 0,
+        };
+    }
+
+    private function visitTrivialNode(Goto_|Break_|Continue_ $node): int
+    {
+        if ($node instanceof Goto_) {
+            return 1;
+        }
+
+        return $node->num instanceof Int_ && $node->num->value > 1 ? 1 : 0;
+    }
+
+    private function visitBooleanNode(
+        BooleanAnd|LogicalAnd|BooleanOr|LogicalOr|LogicalXor|BooleanNot $node,
+        int $nesting,
+        ?string $functionName,
+        bool $isMethod,
+        ?string &$lastBooleanKind,
+    ): int {
+        if ($node instanceof BooleanNot) {
+            return $this->visitBooleanNot($node, $nesting, $functionName, $isMethod, $lastBooleanKind);
+        }
+
+        $kind = match ($node::class) {
+            BooleanAnd::class, LogicalAnd::class => 'and',
+            BooleanOr::class, LogicalOr::class => 'or',
+            default => 'xor',
+        };
+
+        return $this->visitBooleanOp($node, $kind, $nesting, $functionName, $isMethod, $lastBooleanKind);
     }
 
     private function visitBooleanOp(
@@ -137,13 +211,50 @@ final readonly class CognitiveComplexityCalculator
         int $nesting,
         ?string $functionName,
         bool $isMethod,
-        ?string $lastBooleanKind,
+        ?string &$lastBooleanKind,
     ): int {
-        $score = $lastBooleanKind !== $kind ? 1 : 0;
+        $score = $this->visitValue($node->left, $nesting, $functionName, $isMethod, $lastBooleanKind);
 
-        return $score
-            + $this->visitValue($node->left, $nesting, $functionName, $isMethod, $kind)
-            + $this->visitValue($node->right, $nesting, $functionName, $isMethod, $kind);
+        if ($lastBooleanKind !== $kind) {
+            ++$score;
+            $lastBooleanKind = $kind;
+        }
+
+        return $score + $this->visitValue($node->right, $nesting, $functionName, $isMethod, $lastBooleanKind);
+    }
+
+    private function visitBooleanNot(
+        BooleanNot $node,
+        int $nesting,
+        ?string $functionName,
+        bool $isMethod,
+        ?string &$lastBooleanKind,
+    ): int {
+        $innerKind = null;
+        $score = $this->visitValue($node->expr, $nesting, $functionName, $isMethod, $innerKind);
+
+        if ($innerKind !== null) {
+            $lastBooleanKind = null;
+        }
+
+        return $score;
+    }
+
+    private function visitCallNode(
+        MethodCall|StaticCall|FuncCall $node,
+        int $nesting,
+        ?string $functionName,
+        bool $isMethod,
+    ): int {
+        $score = ($functionName !== null && $functionName !== '' && $this->isDirectRecursion($node, $functionName, $isMethod))
+            ? 1
+            : 0;
+
+        foreach ($node->getSubNodeNames() as $subNodeName) {
+            $score += $this->visitSubtree($node->{$subNodeName}, $nesting, $functionName, $isMethod);
+        }
+
+        return $score;
     }
 
     private function visitDefaultNode(
@@ -152,10 +263,10 @@ final readonly class CognitiveComplexityCalculator
         ?string $functionName,
         bool $isMethod,
     ): int {
-        $score = $this->isDirectRecursion($node, $functionName, $isMethod) ? 1 : 0;
+        $score = 0;
 
         foreach ($node->getSubNodeNames() as $subNodeName) {
-            $score += $this->visitValue($node->{$subNodeName}, $nesting, $functionName, $isMethod, null);
+            $score += $this->visitSubtree($node->{$subNodeName}, $nesting, $functionName, $isMethod);
         }
 
         return $score;
@@ -169,13 +280,13 @@ final readonly class CognitiveComplexityCalculator
         bool $isElseIf,
     ): int {
         $score = ($isElseIf ? 1 : 1 + $nesting)
-            + $this->visitValue($node->cond, $nesting, $functionName, $isMethod, null)
-            + $this->visitValue($node->stmts, $nesting + 1, $functionName, $isMethod, null);
+            + $this->visitSubtree($node->cond, $nesting, $functionName, $isMethod)
+            + $this->visitSubtree($node->stmts, $nesting + 1, $functionName, $isMethod);
 
         foreach ($node->elseifs as $elseif) {
             $score += 1
-                + $this->visitValue($elseif->cond, $nesting, $functionName, $isMethod, null)
-                + $this->visitValue($elseif->stmts, $nesting + 1, $functionName, $isMethod, null);
+                + $this->visitSubtree($elseif->cond, $nesting, $functionName, $isMethod)
+                + $this->visitSubtree($elseif->stmts, $nesting + 1, $functionName, $isMethod);
         }
 
         if ($node->else !== null) {
@@ -200,12 +311,12 @@ final readonly class CognitiveComplexityCalculator
             return $this->visitIf($else->stmts[0], $nesting, $functionName, $isMethod, isElseIf: true);
         }
 
-        return 1 + $this->visitValue($else->stmts, $nesting + 1, $functionName, $isMethod, null);
+        return 1 + $this->visitSubtree($else->stmts, $nesting + 1, $functionName, $isMethod);
     }
 
-    private function isDirectRecursion(Node $node, ?string $functionName, bool $isMethod): bool
+    private function isDirectRecursion(MethodCall|StaticCall|FuncCall $node, string $functionName, bool $isMethod): bool
     {
-        if ($functionName === null || $functionName === '') {
+        if ($node->isFirstClassCallable()) {
             return false;
         }
 

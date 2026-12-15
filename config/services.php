@@ -19,12 +19,10 @@ return static function (ContainerConfigurator $container): void {
         ->autowire()
         ->autoconfigure();
 
-    $services->load('Sebb\\QualityNotes\\', '../src/')
-        ->exclude([
-            '../src/ApplicationFactory.php',
-            '../src/DependencyInjection/',
-            '../src/Git/GitNotesStorage.php',
-        ]);
+    // Classes that must not be registered as services (e.g. value objects that would
+    // otherwise be autowired into a service) are marked with the #[Exclude] attribute
+    // on the class itself rather than listed here.
+    $services->load('Sebb\\QualityNotes\\', '../src/');
 
     $services->set(SerializerInterface::class)
         ->factory([QualitySerializer::class, 'createDefaultSerializer']);

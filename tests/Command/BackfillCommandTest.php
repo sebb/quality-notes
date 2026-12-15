@@ -9,7 +9,10 @@ use RuntimeException;
 use Sebb\QualityNotes\Coverage\CoverageSummary;
 use Sebb\QualityNotes\Coverage\ItemMetrics;
 use Sebb\QualityNotes\Git\BaselineResolutionStrategy;
+use Sebb\QualityNotes\Git\GitNotesStorage;
+use Sebb\QualityNotes\Git\GitNotesStorageFactoryInterface;
 use Sebb\QualityNotes\Snapshot\QualitySnapshot;
+use Sebb\QualityNotes\Tests\Support\EnvGuard;
 use Sebb\QualityNotes\Tests\Support\GitRepository;
 use Sebb\QualityNotes\Tests\Support\TestContainerFactory;
 use Symfony\Component\Console\Command\Command;
@@ -18,12 +21,13 @@ use Symfony\Component\Process\Process;
 final class BackfillCommandTest extends TestCase
 {
     private GitRepository $git;
-    private ?string $originalPath = null;
+    private EnvGuard $env;
 
     protected function setUp(): void
     {
         $this->git = GitRepository::create('quality-notes-backfill', withRemote: true);
-        $this->originalPath = getenv('PATH') ?: '';
+        $this->env = new EnvGuard();
+        $originalPath = getenv('PATH') ?: '';
 
         $binDir = $this->git->rootDir . '/bin';
         mkdir($binDir, 0777, true);
@@ -43,7 +47,7 @@ final class BackfillCommandTest extends TestCase
             PHP,
         );
         chmod($binDir . '/composer', 0755);
-        putenv('PATH=' . $binDir . PATH_SEPARATOR . $this->originalPath);
+        $this->env->set(['PATH' => $binDir . PATH_SEPARATOR . $originalPath]);
 
         // Create an untracked vendor directory and a nested subdirectory to test getRepositoryRoot()
         mkdir($this->git->repoDir . '/vendor', 0777, true);
@@ -52,17 +56,12 @@ final class BackfillCommandTest extends TestCase
             $this->git->repoDir . '/vendor/autoload.php',
             "<?php\n\nrequire_once __DIR__ . '/../src/Calculator.php';\n",
         );
-        file_put_contents($this->git->repoDir . '/.gitignore', "/vendor/\n");
-        $this->git->runGit(['add', '.gitignore']);
-        $this->git->runGit(['commit', '-m', 'Add gitignore']);
+        $this->git->commitFile('.gitignore', "/vendor/\n", 'Add gitignore');
     }
 
     protected function tearDown(): void
     {
-        if ($this->originalPath !== null) {
-            putenv('PATH=' . $this->originalPath);
-        }
-
+        $this->env->restore();
         $this->git->cleanup();
     }
 
@@ -530,7 +529,7 @@ final class BackfillCommandTest extends TestCase
             '--no-fetch' => true,
         ]));
 
-        self::assertStringContainsString('(1 mixed)', $tester->getDisplay());
+        self::assertStringContainsString('1 mixed)', $tester->getDisplay());
         $note = $storage->readNote('HEAD', 'config-ref');
         self::assertNotNull($note?->complexity);
         self::assertNotNull($note->types);
@@ -757,14 +756,39 @@ final class BackfillCommandTest extends TestCase
         self::assertSame(['deptrac', 'phpstan'], array_keys($note3->debt->tools));
 
         // Malformed YAML is skipped gracefully
-        file_put_contents($this->git->repoDir . '/deptrac.baseline.yaml', "deptrac:\n  skip_violations: [unclosed\n");
-        $this->git->runGit(['add', 'deptrac.baseline.yaml']);
-        $this->git->runGit(['commit', '-m', 'Commit 4 malformed deptrac baseline']);
+        $this->git->commitFile('deptrac.baseline.yaml', "deptrac:\n  skip_violations: [unclosed\n", 'Commit 4 malformed deptrac baseline');
         self::assertSame(Command::SUCCESS, $tester->execute([
             '--deptrac-baseline' => ['deptrac.baseline.yaml'],
             '--limit' => '1',
             '--no-fetch' => true,
         ]));
         self::assertStringContainsString('Invalid YAML in Deptrac baseline', $tester->getDisplay());
+    }
+
+    public function testFailsCleanlyOnStderrWhenGetRepositoryRootThrowsRuntimeException(): void
+    {
+        $missingWorkdir = $this->git->rootDir . '/nonexistent-workdir';
+        $brokenStorageFactory = new class($missingWorkdir) implements GitNotesStorageFactoryInterface {
+            public function __construct(private string $workingDirectory)
+            {
+            }
+
+            public function create(?string $workingDirectory = null): GitNotesStorage
+            {
+                return TestContainerFactory::createStorage($this->workingDirectory);
+            }
+        };
+
+        $tester = TestContainerFactory::createCommandTester('backfill', overrides: [
+            GitNotesStorageFactoryInterface::class => $brokenStorageFactory,
+        ]);
+
+        $exitCode = $tester->execute([
+            '--no-fetch' => true,
+        ], ['capture_stderr_separately' => true]);
+
+        self::assertSame(Command::FAILURE, $exitCode);
+        self::assertSame('', $tester->getDisplay());
+        self::assertNotSame('', $tester->getErrorOutput());
     }
 }

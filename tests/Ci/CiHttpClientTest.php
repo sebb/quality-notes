@@ -53,6 +53,7 @@ final class CiHttpClientTest extends TestCase
             $calls[] = [
                 'method' => $method,
                 'url' => $url,
+                'headers' => is_array($options['headers'] ?? null) ? $options['headers'] : [],
                 'body' => $options['body'] ?? null,
             ];
 
@@ -72,7 +73,11 @@ final class CiHttpClientTest extends TestCase
         $response = (new CiHttpClient($mock))->request(
             'POST',
             'https://api.example.com:8443/v1/items',
-            ['Authorization' => 'Bearer tok'],
+            [
+                'Authorization' => 'Bearer tok',
+                'content-type' => 'application/json',
+                'Content-Length' => '7',
+            ],
             '{"a":1}',
         );
 
@@ -81,16 +86,144 @@ final class CiHttpClientTest extends TestCase
         self::assertSame('POST', $calls[1]['method']);
         self::assertSame('https://api.example.com:8443/v2/items', $calls[1]['url']);
         self::assertSame('{"a":1}', $calls[1]['body']);
+        self::assertContains('Authorization: Bearer tok', $calls[1]['headers']);
+        self::assertContains('content-type: application/json', $calls[1]['headers']);
+        self::assertContains('Content-Length: 7', $calls[1]['headers']);
         self::assertSame('GET', $calls[2]['method']);
         self::assertSame('https://api.example.com:8443/v2/items/final', $calls[2]['url']);
         self::assertNull($calls[2]['body']);
+        self::assertContains('Authorization: Bearer tok', $calls[2]['headers']);
+        self::assertNotContains('content-type: application/json', $calls[2]['headers']);
+        self::assertNotContains('Content-Length: 7', $calls[2]['headers']);
+    }
+
+    public function testResolvesRfc3986RelativeRedirectLocationsAndStripsBodyHeadersOn302And303(): void
+    {
+        $cases = [
+            [
+                'status' => 303,
+                'startUrl' => 'https://api.example.com/v1/items/123',
+                'location' => 'final',
+                'expectedUrl' => 'https://api.example.com/v1/items/final',
+                'expectedMethod' => 'GET',
+            ],
+            [
+                'status' => 302,
+                'startUrl' => 'https://api.example.com/v1/items/123',
+                'location' => '../v2/items?active=1',
+                'expectedUrl' => 'https://api.example.com/v1/v2/items?active=1',
+                'expectedMethod' => 'GET',
+            ],
+            [
+                'status' => 302,
+                'startUrl' => 'https://api.example.com/v1/items?page=1',
+                'location' => '?page=2',
+                'expectedUrl' => 'https://api.example.com/v1/items?page=2',
+                'expectedMethod' => 'GET',
+            ],
+            [
+                'status' => 303,
+                'startUrl' => 'https://api.example.com/v1/items?page=1',
+                'location' => '#section',
+                'expectedUrl' => 'https://api.example.com/v1/items?page=1#section',
+                'expectedMethod' => 'GET',
+            ],
+            [
+                'status' => 308,
+                'startUrl' => 'https://api.example.com/v1/items/123',
+                'location' => '/v2/../v3/items',
+                'expectedUrl' => 'https://api.example.com/v3/items',
+                'expectedMethod' => 'POST',
+            ],
+            [
+                'status' => 308,
+                'startUrl' => 'https://api.example.com/v1/items/123',
+                'location' => '/v2/./items',
+                'expectedUrl' => 'https://api.example.com/v2/items',
+                'expectedMethod' => 'POST',
+            ],
+            [
+                'status' => 308,
+                'startUrl' => 'https://api.example.com/v1/items/123',
+                'location' => '/v2/.',
+                'expectedUrl' => 'https://api.example.com/v2/',
+                'expectedMethod' => 'POST',
+            ],
+            [
+                'status' => 308,
+                'startUrl' => 'https://api.example.com/v1/items/123',
+                'location' => '/v2/sub/..',
+                'expectedUrl' => 'https://api.example.com/v2/',
+                'expectedMethod' => 'POST',
+            ],
+            [
+                'status' => 308,
+                'startUrl' => 'https://api.example.com/v1/items/123',
+                'location' => '/..',
+                'expectedUrl' => 'https://api.example.com/',
+                'expectedMethod' => 'POST',
+            ],
+        ];
+
+        foreach ($cases as $case) {
+            $calls = [];
+            $mock = new MockHttpClient(static function (string $method, string $url, array $options) use (&$calls, $case): MockResponse {
+                $calls[] = [
+                    'method' => $method,
+                    'url' => $url,
+                    'headers' => is_array($options['headers'] ?? null) ? $options['headers'] : [],
+                    'body' => $options['body'] ?? null,
+                ];
+
+                if (count($calls) === 1) {
+                    return new MockResponse('', [
+                        'http_code' => $case['status'],
+                        'response_headers' => ['Location' => $case['location']],
+                    ]);
+                }
+
+                return new MockResponse('{"ok":true}', ['http_code' => 200]);
+            });
+
+            $response = (new CiHttpClient($mock))->request(
+                'POST',
+                $case['startUrl'],
+                [
+                    'Authorization' => 'Bearer tok',
+                    'Content-Type' => 'application/json',
+                    'Content-Length' => '7',
+                ],
+                '{"a":1}',
+            );
+
+            self::assertTrue($response->isSuccessful());
+            self::assertCount(2, $calls);
+            self::assertSame($case['expectedMethod'], $calls[1]['method']);
+            self::assertSame($case['expectedUrl'], $calls[1]['url']);
+            if ($case['expectedMethod'] === 'GET') {
+                self::assertNull($calls[1]['body']);
+                self::assertContains('Authorization: Bearer tok', $calls[1]['headers']);
+                self::assertNotContains('Content-Type: application/json', $calls[1]['headers']);
+                self::assertNotContains('Content-Length: 7', $calls[1]['headers']);
+            } else {
+                self::assertSame('{"a":1}', $calls[1]['body']);
+                self::assertContains('Authorization: Bearer tok', $calls[1]['headers']);
+                self::assertContains('Content-Type: application/json', $calls[1]['headers']);
+                self::assertContains('Content-Length: 7', $calls[1]['headers']);
+            }
+        }
     }
 
     public function testRefusesCrossOriginAndInsecureRedirectsWithoutSecondRequest(): void
     {
+        self::assertFalse(CiHttpClient::hasSameHttpsOrigin('https://api.example.com', 'http://:80'));
+        self::assertFalse(CiHttpClient::hasSameHttpsOrigin('http://:80', 'https://api.example.com'));
+
         foreach ([
             'https://evil.example.com/steal',
             'http://api.example.com/downgrade',
+            'javascript:alert(1)',
+            'data:text/plain,evil',
         ] as $location) {
             $callCount = 0;
             $mock = new MockHttpClient(static function () use (&$callCount, $location): MockResponse {

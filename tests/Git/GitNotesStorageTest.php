@@ -10,6 +10,11 @@ use Sebb\QualityNotes\Coverage\CoverageSummary;
 use Sebb\QualityNotes\Coverage\ItemMetrics;
 use Sebb\QualityNotes\Git\BaselineResolutionStrategy;
 use Sebb\QualityNotes\Git\GitNotesStorage;
+use Sebb\QualityNotes\Git\GitNotesSyncService;
+use Sebb\QualityNotes\Git\GitProcessRunner;
+use Sebb\QualityNotes\Git\GitRemoteAuth;
+use Sebb\QualityNotes\Git\GitRepository as CoreGitRepository;
+use Sebb\QualityNotes\Git\GitWorktreeManager;
 use Sebb\QualityNotes\Serializer\QualitySerializer;
 use Sebb\QualityNotes\Snapshot\MetricSection;
 use Sebb\QualityNotes\Snapshot\QualitySnapshot;
@@ -336,5 +341,310 @@ final class GitNotesStorageTest extends TestCase
         self::assertNotNull($fetched?->coverage);
         self::assertSame(90.0, $fetched->coverage->project->percentage);
         self::assertNull($storage->readFileAtCommit($commit1Sha, '/'));
+    }
+
+    public function testLocaleIndependenceWithNonEnglishEnvironment(): void
+    {
+        file_put_contents($this->git->repoDir . '/app.txt', "init\n");
+        $this->git->runGit(['add', 'app.txt']);
+        $this->git->runGit(['commit', '-m', 'Commit 1']);
+        $commit1Sha = $this->git->runGit(['rev-parse', 'HEAD']);
+        $this->git->runGit(['push', '-u', 'origin', 'main']);
+
+        $cloneADir = $this->git->createClone('clone-locale-a', 'Clone A', 'clone-a@example.com');
+        $this->git->runGit(['notes', '--ref=quality', 'add', '-f', '-m', '{"version":1,"duplication":{"percentage":3.0}}', $commit1Sha], $cloneADir);
+        $this->git->runGit(['push', 'origin', 'refs/notes/quality:refs/tmp/locale-notes'], $cloneADir);
+
+        $raceMarker = $this->git->rootDir . '/locale-race.marker';
+        file_put_contents($raceMarker, '1');
+        $hookPath = $this->git->remoteDir . '/hooks/pre-receive';
+        file_put_contents($hookPath, sprintf(<<<'SH'
+        #!/bin/sh
+        if [ -f "%s" ]; then
+            rm -f "%s"
+            git update-ref refs/notes/quality refs/tmp/locale-notes
+            echo "error: failed to push some refs (non-fast-forward)" >&2
+            exit 1
+        fi
+        exit 0
+        SH, $raceMarker, $raceMarker));
+        chmod($hookPath, 0755);
+
+        $vars = ['LC_ALL', 'LANG', 'LC_MESSAGES'];
+        $saved = [];
+        foreach ($vars as $var) {
+            $saved[$var] = getenv($var);
+            putenv($var . '=fr_FR.UTF-8');
+        }
+
+        try {
+            $storage = new GitNotesStorage(QualitySerializer::createDefault(), $this->git->repoDir);
+
+            // Missing remote notes ref still returns cleanly under non-English locale env
+            $storage->fetchNotes();
+
+            // Record and push still detects non-fast-forward and retries cleanly under non-English locale env
+            $storage->recordNote(
+                new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 82))),
+                $commit1Sha,
+            );
+            $storage->pushNotes();
+
+            self::assertFileDoesNotExist($raceMarker);
+        } finally {
+            foreach ($saved as $var => $value) {
+                if ($value === false) {
+                    putenv($var);
+                } else {
+                    putenv($var . '=' . $value);
+                }
+            }
+        }
+    }
+
+    public function testOptionInjectionIsBlockedAcrossGitCommands(): void
+    {
+        file_put_contents($this->git->repoDir . '/-dashfile.txt', "dash content\n");
+        $this->git->runGit(['add', '--', '-dashfile.txt']);
+        $this->git->runGit(['commit', '-m', 'Add dash file']);
+        $headSha = $this->git->runGit(['rev-parse', 'HEAD']);
+
+        $storage = new GitNotesStorage(QualitySerializer::createDefault(), $this->git->repoDir);
+
+        // Reading a file starting with '-' succeeds rather than failing as an option
+        self::assertSame("dash content\n", $storage->readFileAtCommit($headSha, '-dashfile.txt'));
+        self::assertNull($storage->readFileAtCommit($headSha, '--upload-pack=false'));
+
+        // Remote starting with '-' returns null instead of treating it as a flag
+        self::assertNull($storage->getRemoteUrl('-evil'));
+
+        // Ref starting with '-' is treated as a ref, not a flag
+        self::assertNull($storage->readNote('--upload-pack=false'));
+        self::assertNull($storage->resolveBaseline('--upload-pack=false', BaselineResolutionStrategy::Direct));
+
+        try {
+            $storage->resolveCommitSha('--upload-pack=false');
+            self::fail('Expected RuntimeException for invalid ref.');
+        } catch (RuntimeException $e) {
+            self::assertStringContainsString('Could not resolve Git reference "--upload-pack=false".', $e->getMessage());
+        }
+
+        try {
+            $storage->fetchBranchRef('--upload-pack=false');
+            self::fail('Expected RuntimeException for invalid branch ref.');
+        } catch (RuntimeException $e) {
+            self::assertStringContainsString('Failed to fetch base branch "--upload-pack=false" from remote "origin"', $e->getMessage());
+            self::assertStringNotContainsString('unknown option', strtolower($e->getMessage()));
+        }
+
+        try {
+            $storage->getHistory(revisionRange: '--upload-pack=false');
+            self::fail('Expected RuntimeException for invalid revision range.');
+        } catch (RuntimeException $e) {
+            self::assertStringContainsString('Failed to read git log for "--upload-pack=false":', $e->getMessage());
+            self::assertStringNotContainsString('unknown option', strtolower($e->getMessage()));
+        }
+
+        $badWorktree = $this->git->rootDir . '/wt-option-injection';
+        try {
+            $storage->addWorktree($badWorktree, '--upload-pack=false');
+            self::fail('Expected RuntimeException for invalid commit ref in addWorktree.');
+        } catch (RuntimeException $e) {
+            self::assertStringContainsString('Failed to create worktree for "--upload-pack=false":', $e->getMessage());
+            self::assertStringNotContainsString('unknown option', strtolower($e->getMessage()));
+        }
+
+        // Worktree path starting with '-' works when passed after --end-of-options
+        $dashWorktree = $this->git->rootDir . '/-dash-worktree';
+        $storage->addWorktree($dashWorktree, $headSha);
+        self::assertDirectoryExists($dashWorktree);
+        $storage->removeWorktree($dashWorktree);
+        self::assertDirectoryDoesNotExist($dashWorktree);
+    }
+
+    public function testFetchNotesUsesNormalizedTrackingRefsAcrossMultipleRemotes(): void
+    {
+        file_put_contents($this->git->repoDir . '/app.txt', "init\n");
+        $this->git->runGit(['add', 'app.txt']);
+        $this->git->runGit(['commit', '-m', 'Commit 1']);
+        $commit1Sha = $this->git->runGit(['rev-parse', 'HEAD']);
+        $this->git->runGit(['push', '-u', 'origin', 'main']);
+
+        // Create second remote 'upstream'
+        $upstreamDir = $this->git->rootDir . '/upstream.git';
+        mkdir($upstreamDir, 0777, true);
+        $this->git->runGit(['init', '--bare'], $upstreamDir);
+        $this->git->runGit(['remote', 'add', 'upstream', $upstreamDir]);
+
+        // Origin has 75% coverage on commit1 under refs/notes/quality
+        $cloneOrigin = $this->git->createClone('clone-origin', 'Origin', 'origin@example.com');
+        $storageOrigin = new GitNotesStorage(QualitySerializer::createDefault(), $cloneOrigin);
+        $storageOrigin->recordNote(
+            new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 75))),
+            $commit1Sha,
+            'refs/notes/quality',
+        );
+        $storageOrigin->pushNotes('refs/notes/quality');
+
+        // Upstream has 90% coverage on commit1 under refs/notes/quality
+        $cloneUpstream = $this->git->rootDir . '/clone-upstream';
+        $this->git->runGit(['clone', $upstreamDir, $cloneUpstream], $this->git->rootDir);
+        $this->git->runGit(['config', 'user.name', 'Upstream'], $cloneUpstream);
+        $this->git->runGit(['config', 'user.email', 'upstream@example.com'], $cloneUpstream);
+        $originRemoteDir = $this->git->remoteDir;
+        self::assertNotNull($originRemoteDir);
+        $this->git->runGit(['fetch', $originRemoteDir, 'main'], $cloneUpstream);
+        $storageUpstream = new GitNotesStorage(QualitySerializer::createDefault(), $cloneUpstream);
+        $storageUpstream->recordNote(
+            new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 90))),
+            $commit1Sha,
+            'refs/notes/quality',
+        );
+        $storageUpstream->pushNotes('refs/notes/quality');
+
+        $storage = new GitNotesStorage(QualitySerializer::createDefault(), $this->git->repoDir);
+
+        // Fetch using full 'refs/notes/quality' ref from both remotes without collision
+        $storage->fetchNotes('refs/notes/quality', 'origin');
+        $storage->fetchNotes('refs/notes/quality', 'upstream');
+
+        self::assertSame(
+            $commit1Sha !== '' ? 1 : 0,
+            $this->git->runGit(['show-ref', '--verify', 'refs/notes/remotes/origin/quality']) !== '' ? 1 : 0,
+        );
+        self::assertSame(
+            $commit1Sha !== '' ? 1 : 0,
+            $this->git->runGit(['show-ref', '--verify', 'refs/notes/remotes/upstream/quality']) !== '' ? 1 : 0,
+        );
+
+        $note = $storage->readNote($commit1Sha, 'refs/notes/quality');
+        self::assertNotNull($note?->coverage);
+        self::assertSame(75.0, $note->coverage->project->percentage);
+    }
+
+    public function testSecretRedactionAcrossFetchNotesFetchBranchRefAndPushNotesErrors(): void
+    {
+        file_put_contents($this->git->repoDir . '/app.txt', "init\n");
+        $this->git->runGit(['add', 'app.txt']);
+        $this->git->runGit(['commit', '-m', 'Commit 1']);
+        $commit1Sha = $this->git->runGit(['rev-parse', 'HEAD']);
+        $this->git->runGit(['push', '-u', 'origin', 'main']);
+
+        $secret = 'my secret+token/42';
+        $b64 = base64_encode('oauth2:' . $secret);
+        $header = 'Basic ' . $b64;
+        $rawEncoded = rawurlencode($secret);
+        $urlEncoded = urlencode($secret);
+        $secretB64 = base64_encode($secret);
+
+        // Put a failing pre-receive hook on remote that echoes all secret variants
+        $hookPath = $this->git->remoteDir . '/hooks/pre-receive';
+        file_put_contents($hookPath, sprintf(<<<'SH'
+        #!/bin/sh
+        echo "rejected header=%s tok=%s raw=%s rawurl=%s url=%s sb64=%s" >&2
+        exit 1
+        SH, $header, $b64, $secret, $rawEncoded, $urlEncoded, $secretB64));
+        chmod($hookPath, 0755);
+
+        $storage = new GitNotesStorage(QualitySerializer::createDefault(), $this->git->repoDir);
+        $storage->recordNote(
+            new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 80))),
+            $commit1Sha,
+        );
+
+        $remoteAuthForLocal = new GitRemoteAuth(
+            remoteUrl: $this->git->remoteDir ?? '',
+            authorizationHeader: $header,
+            secretToRedact: $secret,
+        );
+
+        try {
+            $storage->pushNotes(remoteAuth: $remoteAuthForLocal);
+            self::fail('Expected pushNotes() to throw RuntimeException.');
+        } catch (RuntimeException $e) {
+            $this->assertNoSecretLeaks($e->getMessage(), $header, $b64, $secret, $rawEncoded, $urlEncoded, $secretB64);
+        }
+
+        // Also check fetchNotes() and fetchBranchRef() when remoteUrl embeds secret variants in an invalid local path
+        $badRemoteUrl = $this->git->rootDir . sprintf('/missing-%s-%s-%s/repo.git', $rawEncoded, $urlEncoded, $secretB64);
+        $remoteAuthBadUrl = new GitRemoteAuth(
+            remoteUrl: $badRemoteUrl,
+            authorizationHeader: $header,
+            secretToRedact: $secret,
+        );
+
+        try {
+            $storage->fetchNotes(remoteAuth: $remoteAuthBadUrl);
+            self::fail('Expected fetchNotes() to throw RuntimeException.');
+        } catch (RuntimeException $e) {
+            $this->assertNoSecretLeaks($e->getMessage(), $header, $b64, $secret, $rawEncoded, $urlEncoded, $secretB64);
+        }
+
+        try {
+            $storage->fetchBranchRef('main', remoteAuth: $remoteAuthBadUrl);
+            self::fail('Expected fetchBranchRef() to throw RuntimeException.');
+        } catch (RuntimeException $e) {
+            $this->assertNoSecretLeaks($e->getMessage(), $header, $b64, $secret, $rawEncoded, $urlEncoded, $secretB64);
+        }
+    }
+
+    public function testInjectedCollaboratorsWorkIdenticallyToDefaultWiring(): void
+    {
+        file_put_contents($this->git->repoDir . '/app.txt', "init\n");
+        $this->git->runGit(['add', 'app.txt']);
+        $this->git->runGit(['commit', '-m', 'Commit 1']);
+        $headSha = $this->git->runGit(['rev-parse', 'HEAD']);
+
+        $serializer = QualitySerializer::createDefault();
+        $runner = new GitProcessRunner($this->git->repoDir);
+        $repository = new CoreGitRepository($runner);
+        $worktreeManager = new GitWorktreeManager($runner);
+        $syncService = new GitNotesSyncService($runner, $repository, $serializer);
+
+        $defaultStorage = new GitNotesStorage($serializer, $this->git->repoDir);
+        $injectedStorage = new GitNotesStorage(
+            $serializer,
+            $this->git->repoDir,
+            $runner,
+            $repository,
+            $worktreeManager,
+            $syncService,
+        );
+
+        $injectedStorage->recordNote(
+            new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(100, 91))),
+            $headSha,
+        );
+
+        self::assertSame($defaultStorage->getRepositoryRoot(), $injectedStorage->getRepositoryRoot());
+        self::assertSame($headSha, $injectedStorage->resolveCommitSha('HEAD'));
+        self::assertSame("init\n", $injectedStorage->readFileAtCommit($headSha, 'app.txt'));
+
+        $read = $defaultStorage->readNote($headSha);
+        self::assertNotNull($read?->coverage);
+        self::assertSame(91.0, $read->coverage->project->percentage);
+
+        $history = $injectedStorage->getHistory(5);
+        self::assertCount(1, $history);
+        self::assertNotNull($history[0]->snapshot?->coverage);
+        self::assertSame(91.0, $history[0]->snapshot->coverage->project->percentage);
+    }
+
+    private function assertNoSecretLeaks(
+        string $message,
+        string $header,
+        string $b64,
+        string $secret,
+        string $rawEncoded,
+        string $urlEncoded,
+        string $secretB64,
+    ): void {
+        self::assertStringContainsString('***', $message);
+        self::assertStringNotContainsString($header, $message);
+        self::assertStringNotContainsString($b64, $message);
+        self::assertStringNotContainsString($secret, $message);
+        self::assertStringNotContainsString($rawEncoded, $message);
+        self::assertStringNotContainsString($urlEncoded, $message);
+        self::assertStringNotContainsString($secretB64, $message);
     }
 }

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Sebb\QualityNotes\Tests\Support;
 
 use RuntimeException;
+use Sebb\QualityNotes\Git\GitNotesStorage;
+use Sebb\QualityNotes\Snapshot\QualitySnapshot;
 use Symfony\Component\Process\Process;
 
 final readonly class GitRepository
@@ -68,6 +70,50 @@ final readonly class GitRepository
         $this->runGit(['config', 'user.email', $userEmail ?? 'clone@example.com'], $cloneDir);
 
         return $cloneDir;
+    }
+
+    public function commitFile(
+        string $relativePath,
+        string $content,
+        string $message,
+        ?string $date = null,
+        ?string $cwd = null,
+    ): string {
+        $baseDir = $cwd ?? $this->repoDir;
+        $normalizedRelative = ltrim($relativePath, '/');
+        $fullPath = $baseDir . '/' . $normalizedRelative;
+        $dir = dirname($fullPath);
+        if (!is_dir($dir)) {
+            mkdir($dir, 0777, true);
+        }
+
+        if (file_put_contents($fullPath, $content) === false) {
+            throw new RuntimeException(sprintf('Failed to write file "%s".', $fullPath));
+        }
+
+        $this->runGit(['add', $normalizedRelative], $baseDir);
+        $env = $date !== null ? ['GIT_AUTHOR_DATE' => $date, 'GIT_COMMITTER_DATE' => $date] : null;
+        $this->runGit(['commit', '-m', $message], $baseDir, $env);
+
+        return $this->runGit(['rev-parse', 'HEAD'], $baseDir);
+    }
+
+    public function commitSnapshot(
+        GitNotesStorage $storage,
+        string $relativePath,
+        string $message,
+        ?QualitySnapshot $snapshot = null,
+        ?string $content = null,
+        ?string $date = null,
+        string $notesRef = GitNotesStorage::DEFAULT_NOTES_REF,
+    ): string {
+        $sha = $this->commitFile($relativePath, $content ?? ($message . "\n"), $message, $date);
+
+        if ($snapshot !== null) {
+            $storage->recordNote($snapshot, $sha, $notesRef);
+        }
+
+        return $sha;
     }
 
     public function cleanup(): void

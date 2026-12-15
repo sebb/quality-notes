@@ -420,4 +420,72 @@ final class QualityDifferTest extends TestCase
             $gates->warnings($missingBothDiff),
         );
     }
+
+    public function testComplexityDiffPreservesNullHotspotsDeltasForLegacyAddedAndRemoved(): void
+    {
+        $itemWithHotspots = static fn (?int $hotspots): ComplexityItemMetrics => new ComplexityItemMetrics(
+            methods: 1,
+            ncloc: 10,
+            cyclomatic: new ComplexityDistribution(total: 2, avg: 2.0, max: 2),
+            cognitive: new ComplexityDistribution(total: 3, avg: 3.0, max: 3, hotspots: $hotspots),
+        );
+
+        // Legacy baseline (hotspots: null) vs current (hotspots: 2)
+        $legacyBaseline = $this->makeComplexitySummary(null, [
+            'App\LegacyModified' => $itemWithHotspots(null),
+            'App\Removed' => $itemWithHotspots(1),
+        ]);
+        $current = $this->makeComplexitySummary(2, [
+            'App\LegacyModified' => $itemWithHotspots(2),
+            'App\Added' => $itemWithHotspots(1),
+        ]);
+
+        $legacyDiff = (new ComplexityDiffer())->diff($current, $legacyBaseline, 'abc1234');
+        self::assertNull($legacyDiff->cognitiveHotspotsDelta);
+        self::assertNull($legacyDiff->changedItems['App\LegacyModified']->cognitiveHotspotsDelta);
+        self::assertNull($legacyDiff->changedItems['App\Added']->cognitiveHotspotsDelta);
+        self::assertNull($legacyDiff->changedItems['App\Removed']->cognitiveHotspotsDelta);
+
+        // Current with null hotspots vs baseline with non-null hotspots
+        $legacyCurrent = $this->makeComplexitySummary(null, ['App\LegacyModified' => $itemWithHotspots(null)]);
+        $modernBaseline = $this->makeComplexitySummary(1, ['App\LegacyModified' => $itemWithHotspots(1)]);
+        $reverseLegacyDiff = (new ComplexityDiffer())->diff($legacyCurrent, $modernBaseline, 'abc1234');
+        self::assertNull($reverseLegacyDiff->cognitiveHotspotsDelta);
+        self::assertNull($reverseLegacyDiff->changedItems['App\LegacyModified']->cognitiveHotspotsDelta);
+
+        // Both sides non-null compute integer delta, while Added/Removed remain null
+        $bothNonNullDiff = (new ComplexityDiffer())->diff(
+            $this->makeComplexitySummary(3, [
+                'App\Modified' => $itemWithHotspots(3),
+                'App\Added' => $itemWithHotspots(2),
+            ]),
+            $this->makeComplexitySummary(1, [
+                'App\Modified' => $itemWithHotspots(1),
+                'App\Removed' => $itemWithHotspots(1),
+            ]),
+            'def5678',
+        );
+        self::assertSame(2, $bothNonNullDiff->cognitiveHotspotsDelta);
+        self::assertSame(2, $bothNonNullDiff->changedItems['App\Modified']->cognitiveHotspotsDelta);
+        self::assertNull($bothNonNullDiff->changedItems['App\Added']->cognitiveHotspotsDelta);
+        self::assertNull($bothNonNullDiff->changedItems['App\Removed']->cognitiveHotspotsDelta);
+    }
+
+    /**
+     * @param array<string, ComplexityItemMetrics> $items
+     */
+    private function makeComplexitySummary(?int $projectHotspots, array $items): ComplexitySummary
+    {
+        return new ComplexitySummary(
+            project: new ComplexityProjectMetrics(
+                files: 1,
+                classes: 1,
+                methods: 1,
+                ncloc: 10,
+                cyclomatic: new ComplexityDistribution(total: 2, avg: 2.0, max: 2),
+                cognitive: new ComplexityDistribution(total: 3, avg: 3.0, max: 3, hotspots: $projectHotspots),
+            ),
+            items: $items,
+        );
+    }
 }

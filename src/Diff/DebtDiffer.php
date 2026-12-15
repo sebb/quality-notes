@@ -8,6 +8,11 @@ use Sebb\QualityNotes\Debt\DebtSummary;
 
 final readonly class DebtDiffer
 {
+    public function __construct(
+        private ItemMapDiffer $itemMapDiffer = new ItemMapDiffer(),
+    ) {
+    }
+
     public function diff(
         DebtSummary $current,
         ?DebtSummary $baseline = null,
@@ -15,30 +20,20 @@ final readonly class DebtDiffer
         int $commitsBehindTarget = 0,
     ): DebtDiff {
         if ($baseline === null) {
-            return new DebtDiff(
-                current: $current,
-                baseline: null,
-                baselineCommit: null,
-                changedItems: [],
-                commitsBehindTarget: 0,
-            );
+            return new DebtDiff(current: $current);
         }
 
         $matchedTools = array_intersect_key($baseline->tools, $current->tools);
         if ($matchedTools === []) {
-            return new DebtDiff(
-                current: $current,
-                baseline: null,
-                baselineCommit: null,
-                changedItems: [],
-                commitsBehindTarget: 0,
-            );
+            return new DebtDiff(current: $current);
         }
 
         $effectiveBaseline = new DebtSummary(tools: $matchedTools);
-        $changedItems = $this->diffItems(
+        $changedItems = $this->itemMapDiffer->diff(
             $effectiveBaseline->combinedItems(),
             $current->combinedItems(),
+            static fn (int $base, int $curr): bool => $curr !== $base,
+            static fn (string $key, ItemChangeType $type, ?int $base, ?int $curr): DebtItemDiff => new DebtItemDiff($key, $type, $base, $curr),
         );
 
         return new DebtDiff(
@@ -48,44 +43,5 @@ final readonly class DebtDiffer
             changedItems: $changedItems,
             commitsBehindTarget: $commitsBehindTarget,
         );
-    }
-
-    /**
-     * @param array<string, int> $baseItems
-     * @param array<string, int> $currItems
-     *
-     * @return array<string, DebtItemDiff>
-     */
-    private function diffItems(array $baseItems, array $currItems): array
-    {
-        $allKeys = array_unique(array_merge(array_keys($baseItems), array_keys($currItems)));
-        sort($allKeys);
-
-        $changedItems = [];
-        foreach ($allKeys as $key) {
-            $itemDiff = $this->diffSingleItem($key, $baseItems[$key] ?? null, $currItems[$key] ?? null);
-            if ($itemDiff !== null) {
-                $changedItems[$key] = $itemDiff;
-            }
-        }
-
-        return $changedItems;
-    }
-
-    private function diffSingleItem(string $key, ?int $baseCount, ?int $currCount): ?DebtItemDiff
-    {
-        if ($baseCount === null && $currCount !== null) {
-            return new DebtItemDiff(name: $key, type: ItemChangeType::Added, baseline: null, current: $currCount);
-        }
-
-        if ($baseCount !== null && $currCount === null) {
-            return new DebtItemDiff(name: $key, type: ItemChangeType::Removed, baseline: $baseCount, current: null);
-        }
-
-        if ($currCount !== $baseCount) {
-            return new DebtItemDiff(name: $key, type: ItemChangeType::Modified, baseline: $baseCount, current: $currCount);
-        }
-
-        return null;
     }
 }

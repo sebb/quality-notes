@@ -5,35 +5,37 @@ declare(strict_types=1);
 namespace Sebb\QualityNotes\Analysis;
 
 use InvalidArgumentException;
+use PhpParser\Error;
 use PhpParser\Node\Stmt;
-use PhpParser\Node\Stmt\ClassLike;
-use PhpParser\Node\Stmt\ClassMethod;
-use PhpParser\Node\Stmt\Function_;
-use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\Parser;
-use PhpToken;
 use RuntimeException;
 use Sebb\QualityNotes\Complexity\ComplexityItemMetrics;
 use Sebb\QualityNotes\Complexity\ComplexitySummary;
 use Sebb\QualityNotes\Snapshot\ItemLocation;
 use Sebb\QualityNotes\Snapshot\MethodHotspot;
 use Sebb\QualityNotes\Snapshot\SourceMetadata;
+use Sebb\QualityNotes\Support\PathHelper;
 use Sebb\QualityNotes\Types\TypeBucket;
 use Sebb\QualityNotes\Types\TypeCoverageMetrics;
 use Sebb\QualityNotes\Types\TypeCoverageSummary;
-use Symfony\Component\Finder\Finder;
 
 final readonly class SourceAnalyzer
 {
+    private PhpFileCollector $fileCollector;
+    private NclocCounter $nclocCounter;
+
     public function __construct(
         private CyclomaticComplexityCalculator $cyclomaticCalculator,
         private CognitiveComplexityCalculator $cognitiveCalculator,
         private TypeCoverageCalculator $typeCoverageCalculator,
-        private NodeFinder $nodeFinder,
         private Parser $parser,
+        ?PhpFileCollector $fileCollector = null,
+        ?NclocCounter $nclocCounter = null,
     ) {
+        $this->fileCollector = $fileCollector ?? new PhpFileCollector();
+        $this->nclocCounter = $nclocCounter ?? new NclocCounter();
     }
 
     /**
@@ -45,11 +47,8 @@ final readonly class SourceAnalyzer
             throw new InvalidArgumentException('At least one source path must be provided.');
         }
 
-        $normalizedRoot = $workspaceRoot !== null && $workspaceRoot !== ''
-            ? rtrim(str_replace('\\', '/', $workspaceRoot), '/') . '/'
-            : null;
-
-        $files = $this->collectPhpFiles($paths, $workspaceRoot);
+        $rootPrefixes = PathHelper::resolveWorkspaceRootPrefixes($workspaceRoot);
+        $files = $this->fileCollector->collect($paths, $workspaceRoot);
 
         $fileCount = 0;
         $classCount = 0;
@@ -69,26 +68,31 @@ final readonly class SourceAnalyzer
             $ast = $this->parseFile($code, $filePath);
             ++$fileCount;
 
-            $namedClasses = array_values(array_filter(
-                $this->nodeFinder->findInstanceOf($ast, ClassLike::class),
-                static fn (ClassLike $class): bool => $class->name !== null,
-            ));
-            $classCount += count($namedClasses);
+            $ncloc = $this->nclocCounter->count($code);
+            $fileVisitor = new FileAnalysisVisitor($this->cyclomaticCalculator, $this->cognitiveCalculator, $ncloc);
+            $typeVisitor = $this->typeCoverageCalculator->createVisitor();
 
-            $relativePath = $this->resolveRelativePath($filePath, $normalizedRoot);
-            $key = $this->resolveItemKey($namedClasses, $relativePath);
-            $classStartLine = count($namedClasses) === 1 ? max(1, $namedClasses[0]->getStartLine()) : 1;
-            $itemLocations[$key] ??= new ItemLocation($relativePath, $classStartLine);
+            $traverser = new NodeTraverser();
+            $traverser->addVisitor(new NameResolver());
+            $traverser->addVisitor($fileVisitor);
+            $traverser->addVisitor($typeVisitor);
+            $traverser->traverse($ast);
 
-            [$fileAcc, $fileHotspots] = $this->analyzeFileComplexity($ast, $this->countNcloc($code), $key, $relativePath);
+            $classCount += $fileVisitor->getClassCount();
+
+            $relativePath = $this->resolveRelativePath($filePath, $rootPrefixes);
+            $key = $fileVisitor->resolveItemKey($relativePath);
+            $itemLocations[$key] ??= new ItemLocation($relativePath, $fileVisitor->getClassStartLine());
+
+            $fileAcc = $fileVisitor->getAccumulator();
             $projectAcc = $projectAcc->add($fileAcc);
-            array_push($cognitiveHotspots, ...$fileHotspots);
+            array_push($cognitiveHotspots, ...$fileVisitor->getHotspots($key, $relativePath));
 
             if ($fileAcc->methods > 0 || $fileAcc->ncloc > 0) {
                 $complexityAccum[$key] = ($complexityAccum[$key] ?? new ComplexityAccumulator())->add($fileAcc);
             }
 
-            $fileTypes = $this->typeCoverageCalculator->calculateFile($ast);
+            $fileTypes = $typeVisitor->toMetrics();
             $projectTypes = $projectTypes->add($fileTypes);
 
             if ($fileTypes->total > 0) {
@@ -121,60 +125,12 @@ final readonly class SourceAnalyzer
 
     private function readFile(string $filePath): string
     {
-        $code = file_get_contents($filePath);
+        $code = @file_get_contents($filePath);
         if ($code === false) {
             throw new RuntimeException(sprintf('Failed to read PHP source file "%s".', $filePath));
         }
 
         return $code;
-    }
-
-    /**
-     * @param list<Stmt> $ast
-     *
-     * @return array{ComplexityAccumulator, list<MethodHotspot>}
-     */
-    private function analyzeFileComplexity(array $ast, int $ncloc, string $itemKey, string $relativePath): array
-    {
-        $acc = new ComplexityAccumulator(ncloc: $ncloc);
-        $hotspots = [];
-
-        foreach ($this->nodeFinder->findInstanceOf($ast, ClassMethod::class) as $method) {
-            if ($method->stmts !== null) {
-                $cyclomatic = $this->cyclomaticCalculator->calculateMethod($method->stmts);
-                $cognitive = $this->cognitiveCalculator->calculateMethod($method->stmts, $method->name->toString(), isMethod: true);
-                $acc = $acc->withCallable($cyclomatic, $cognitive);
-
-                if ($cognitive > ComplexitySummary::COGNITIVE_HOTSPOT_THRESHOLD) {
-                    $hotspots[] = new MethodHotspot(
-                        itemKey: $itemKey,
-                        methodName: $method->name->toString(),
-                        path: $relativePath,
-                        line: max(1, $method->getStartLine()),
-                        value: (float) $cognitive,
-                    );
-                }
-            }
-        }
-
-        foreach ($this->nodeFinder->findInstanceOf($ast, Function_::class) as $function) {
-            $name = $function->namespacedName?->toString() ?? $function->name->toString();
-            $cyclomatic = $this->cyclomaticCalculator->calculateMethod($function->stmts);
-            $cognitive = $this->cognitiveCalculator->calculateMethod($function->stmts, $name, isMethod: false);
-            $acc = $acc->withCallable($cyclomatic, $cognitive);
-
-            if ($cognitive > ComplexitySummary::COGNITIVE_HOTSPOT_THRESHOLD) {
-                $hotspots[] = new MethodHotspot(
-                    itemKey: $itemKey,
-                    methodName: $name,
-                    path: $relativePath,
-                    line: max(1, $function->getStartLine()),
-                    value: (float) $cognitive,
-                );
-            }
-        }
-
-        return [$acc, $hotspots];
     }
 
     /**
@@ -195,140 +151,35 @@ final readonly class SourceAnalyzer
     }
 
     /**
-     * @param list<string> $paths
-     *
-     * @return list<string>
-     */
-    private function collectPhpFiles(array $paths, ?string $workspaceRoot): array
-    {
-        $collected = [];
-        $baseDir = $workspaceRoot !== null && $workspaceRoot !== ''
-            ? rtrim(str_replace('\\', '/', $workspaceRoot), '/')
-            : null;
-
-        foreach ($paths as $rawPath) {
-            foreach ($this->collectFromPath($rawPath, $baseDir) as $filePath) {
-                $collected[$filePath] = true;
-            }
-        }
-
-        $files = array_keys($collected);
-        sort($files);
-
-        return $files;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function collectFromPath(string $rawPath, ?string $baseDir): array
-    {
-        $candidate = str_replace('\\', '/', $rawPath);
-        $resolved = ($baseDir !== null && !$this->isAbsolutePath($candidate))
-            ? $baseDir . '/' . ltrim($candidate, '/')
-            : $candidate;
-
-        if (is_file($resolved)) {
-            $real = realpath($resolved) ?: $resolved;
-
-            return [str_replace('\\', '/', $real)];
-        }
-
-        if (!is_dir($resolved)) {
-            throw new InvalidArgumentException(sprintf('Source path "%s" does not exist.', $rawPath));
-        }
-
-        $finder = (new Finder())
-            ->files()
-            ->in($resolved)
-            ->name('*.php');
-
-        if (!str_contains('/' . trim($candidate, '/') . '/', '/vendor/')) {
-            $finder->exclude('vendor');
-        }
-
-        $files = [];
-        foreach ($finder as $file) {
-            $real = $file->getRealPath() ?: $file->getPathname();
-            $files[] = str_replace('\\', '/', $real);
-        }
-
-        return $files;
-    }
-
-    /**
      * @return list<Stmt>
      */
     private function parseFile(string $code, string $filePath): array
     {
-        $stmts = $this->parser->parse($code);
+        try {
+            $stmts = $this->parser->parse($code);
+        } catch (Error $e) {
+            throw new RuntimeException(sprintf('Failed to parse PHP file "%s": %s', $filePath, $e->getMessage()), 0, $e);
+        }
+
         if ($stmts === null) {
             throw new RuntimeException(sprintf('Failed to parse PHP file "%s".', $filePath));
         }
 
-        $traverser = new NodeTraverser();
-        $traverser->addVisitor(new NameResolver());
-
-        /** @var list<Stmt> $resolved */
-        $resolved = $traverser->traverse($stmts);
-
-        return $resolved;
-    }
-
-    private function countNcloc(string $code): int
-    {
-        $lines = [];
-        foreach (PhpToken::tokenize($code) as $token) {
-            if (in_array($token->id, [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT, T_OPEN_TAG, T_CLOSE_TAG], true)) {
-                continue;
-            }
-
-            $newlineCount = substr_count($token->text, "\n");
-            for ($offset = 0; $offset <= $newlineCount; ++$offset) {
-                $lines[$token->line + $offset] = true;
-            }
-        }
-
-        return count($lines);
+        return array_values($stmts);
     }
 
     /**
-     * @param list<ClassLike> $namedClasses
+     * @param list<string> $rootPrefixes
      */
-    private function resolveItemKey(array $namedClasses, string $relativePath): string
-    {
-        if (count($namedClasses) === 1) {
-            $classNode = $namedClasses[0];
-            $fqcn = trim($classNode->namespacedName?->toString() ?? $classNode->name?->toString() ?? '');
-            if ($fqcn !== '') {
-                return ltrim($fqcn, '\\');
-            }
-        }
-
-        return $relativePath;
-    }
-
-    private function resolveRelativePath(string $filePath, ?string $normalizedRoot): string
+    private function resolveRelativePath(string $filePath, array $rootPrefixes): string
     {
         $normalizedPath = str_replace('\\', '/', $filePath);
-        if ($normalizedRoot !== null) {
-            $realRoot = realpath(rtrim($normalizedRoot, '/'));
-            $realPrefix = $realRoot !== false ? rtrim(str_replace('\\', '/', $realRoot), '/') . '/' : null;
-
-            if (str_starts_with($normalizedPath, $normalizedRoot)) {
-                return substr($normalizedPath, strlen($normalizedRoot));
-            }
-
-            if ($realPrefix !== null && str_starts_with($normalizedPath, $realPrefix)) {
-                return substr($normalizedPath, strlen($realPrefix));
+        foreach ($rootPrefixes as $prefix) {
+            if (str_starts_with($normalizedPath, $prefix)) {
+                return substr($normalizedPath, strlen($prefix));
             }
         }
 
         return $normalizedPath;
-    }
-
-    private function isAbsolutePath(string $path): bool
-    {
-        return str_starts_with($path, '/') || preg_match('/^[A-Za-z]:\//', $path) === 1;
     }
 }

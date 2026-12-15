@@ -110,7 +110,11 @@ final readonly class CiContextResolver
         $recordBranch = $baseBranchOverride ?? $defaultBranch;
         $eventName = $this->readEnv($env, 'GITHUB_EVENT_NAME');
         $refName = $this->readEnv($env, 'GITHUB_REF_NAME');
-        $isDefaultBranchPush = $eventName === 'push' && $refName === $recordBranch;
+        $refType = $this->readEnv($env, 'GITHUB_REF_TYPE');
+        $githubRef = $this->readEnv($env, 'GITHUB_REF');
+        $isBranchRef = ($refType === null || strtolower($refType) === 'branch')
+            && ($githubRef === null || str_starts_with($githubRef, 'refs/heads/'));
+        $isDefaultBranchPush = $eventName === 'push' && $isBranchRef && $refName === $recordBranch;
 
         $repository = $this->readEnv($env, 'GITHUB_REPOSITORY');
         $serverUrl = rtrim($this->readEnv($env, 'GITHUB_SERVER_URL') ?? 'https://github.com', '/');
@@ -142,19 +146,19 @@ final readonly class CiContextResolver
     private function resolveGitHubPullRequestId(array $env, ?array $eventPayload): ?string
     {
         $prNumber = $this->readEnv($env, 'GITHUB_PR_NUMBER');
-        if ($prNumber !== null && preg_match('/^\d+$/', $prNumber) === 1) {
+        if ($prNumber !== null && preg_match('/\A\d+\z/', $prNumber) === 1) {
             return $prNumber;
         }
 
         if ($eventPayload !== null && isset($eventPayload['pull_request']) && is_array($eventPayload['pull_request'])) {
             $number = $eventPayload['pull_request']['number'] ?? null;
-            if (is_int($number) || (is_string($number) && preg_match('/^\d+$/', $number) === 1)) {
+            if (is_int($number) || (is_string($number) && preg_match('/\A\d+\z/', $number) === 1)) {
                 return (string) $number;
             }
         }
 
         $githubRef = $this->readEnv($env, 'GITHUB_REF');
-        if ($githubRef !== null && preg_match('#^refs/pull/(\d+)/#', $githubRef, $matches) === 1) {
+        if ($githubRef !== null && preg_match('#\Arefs/pull/(\d+)/#', $githubRef, $matches) === 1) {
             return $matches[1];
         }
 
@@ -187,7 +191,7 @@ final readonly class CiContextResolver
             return null;
         }
 
-        $raw = file_get_contents($eventPath);
+        $raw = @file_get_contents($eventPath);
         if ($raw === false) {
             return null;
         }

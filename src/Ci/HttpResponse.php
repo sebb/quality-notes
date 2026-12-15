@@ -21,12 +21,31 @@ final readonly class HttpResponse
 
     public function getHeader(string $name): ?string
     {
-        $values = $this->headers[strtolower($name)] ?? null;
-        if ($values === null || $values === []) {
+        $values = $this->getHeaders($name);
+        if ($values === []) {
             return null;
         }
 
-        return $values[0];
+        return implode(', ', $values);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function getHeaders(string $name): array
+    {
+        $lowerName = strtolower($name);
+        if (isset($this->headers[$lowerName])) {
+            return $this->headers[$lowerName];
+        }
+
+        foreach ($this->headers as $headerName => $values) {
+            if (strtolower((string) $headerName) === $lowerName) {
+                return $values;
+            }
+        }
+
+        return [];
     }
 
     public function isSuccessful(): bool

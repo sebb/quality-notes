@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sebb\QualityNotes\Ci;
 
 use RuntimeException;
+use SensitiveParameter;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
@@ -23,14 +24,15 @@ final readonly class CiHttpClient
     /**
      * @param array<string, string> $headers
      */
-    public function request(string $method, string $url, array $headers = [], ?string $body = null): HttpResponse
+    public function request(string $method, string $url, #[SensitiveParameter] array $headers = [], ?string $body = null): HttpResponse
     {
         $currentMethod = $method;
         $currentUrl = $url;
+        $currentHeaders = $headers;
         $currentBody = $body;
 
         for ($redirectCount = 0;; ++$redirectCount) {
-            $response = $this->sendRequest($currentMethod, $currentUrl, $headers, $currentBody);
+            $response = $this->sendRequest($currentMethod, $currentUrl, $currentHeaders, $currentBody);
             $location = $this->extractRedirectLocation($response);
             if ($location === null) {
                 return $response;
@@ -48,6 +50,7 @@ final readonly class CiHttpClient
             if ($response->statusCode === 303 || (in_array($response->statusCode, [301, 302], true) && strtoupper($currentMethod) === 'POST')) {
                 $currentMethod = 'GET';
                 $currentBody = null;
+                $currentHeaders = $this->stripBodyHeaders($currentHeaders);
             }
 
             $currentUrl = $nextUrl;
@@ -77,7 +80,7 @@ final readonly class CiHttpClient
     /**
      * @param array<string, string> $headers
      */
-    private function sendRequest(string $method, string $url, array $headers, ?string $body): HttpResponse
+    private function sendRequest(string $method, string $url, #[SensitiveParameter] array $headers, ?string $body): HttpResponse
     {
         if (!str_starts_with(strtolower($url), 'https://')) {
             throw new RuntimeException(sprintf('Refusing to send CI HTTP request to non-HTTPS URL "%s".', $url));
@@ -126,6 +129,25 @@ final readonly class CiHttpClient
         );
     }
 
+    /**
+     * @param array<string, string> $headers
+     *
+     * @return array<string, string>
+     */
+    private function stripBodyHeaders(array $headers): array
+    {
+        $filtered = [];
+        foreach ($headers as $name => $value) {
+            if (in_array(strtolower($name), ['content-type', 'content-length'], true)) {
+                continue;
+            }
+
+            $filtered[$name] = $value;
+        }
+
+        return $filtered;
+    }
+
     private function extractRedirectLocation(HttpResponse $response): ?string
     {
         if (!in_array($response->statusCode, [301, 302, 303, 307, 308], true)) {
@@ -139,7 +161,7 @@ final readonly class CiHttpClient
 
     private function resolveRedirectUrl(string $baseUrl, string $location): string
     {
-        if (str_contains($location, '://')) {
+        if (preg_match('/^[a-zA-Z][a-zA-Z0-9+.-]*:/', $location) === 1) {
             return $location;
         }
 
@@ -147,10 +169,110 @@ final readonly class CiHttpClient
             return 'https:' . $location;
         }
 
+        $base = $this->splitBaseUrl($baseUrl);
+
+        if (str_starts_with($location, '#')) {
+            return $this->assembleUrl($base, $base['path'], $this->queryPrefix($base['query']) . $location);
+        }
+
+        if (str_starts_with($location, '?')) {
+            return $this->assembleUrl($base, $base['path'], $location);
+        }
+
+        $suffixPosition = strcspn($location, '?#');
+
+        return $this->assembleUrl(
+            $base,
+            $this->resolveReferencePath($base['path'], substr($location, 0, $suffixPosition)),
+            substr($location, $suffixPosition),
+        );
+    }
+
+    /**
+     * @return array{authority: string, path: string, query: string|null}
+     */
+    private function splitBaseUrl(string $baseUrl): array
+    {
         $parts = parse_url($baseUrl);
         $host = is_array($parts) ? ($parts['host'] ?? '') : '';
         $port = is_array($parts) && isset($parts['port']) ? ':' . $parts['port'] : '';
 
-        return sprintf('https://%s%s%s', $host, $port, str_starts_with($location, '/') ? $location : '/' . $location);
+        return [
+            'authority' => $host . $port,
+            'path' => is_array($parts) && isset($parts['path']) && $parts['path'] !== '' ? $parts['path'] : '/',
+            'query' => is_array($parts) ? ($parts['query'] ?? null) : null,
+        ];
+    }
+
+    /**
+     * @param array{authority: string, path: string, query: string|null} $base
+     */
+    private function assembleUrl(array $base, string $path, string $suffix): string
+    {
+        return sprintf('https://%s%s%s', $base['authority'], $path, $suffix);
+    }
+
+    private function queryPrefix(?string $query): string
+    {
+        return $query !== null ? '?' . $query : '';
+    }
+
+    private function resolveReferencePath(string $basePath, string $refPath): string
+    {
+        if (str_starts_with($refPath, '/')) {
+            return $this->removeDotSegments($refPath);
+        }
+
+        $lastSlash = strrpos($basePath, '/');
+        $baseDir = $lastSlash === false ? '/' : substr($basePath, 0, $lastSlash + 1);
+
+        return $this->removeDotSegments($baseDir . $refPath);
+    }
+
+    private function removeDotSegments(string $path): string
+    {
+        $input = $path;
+        $output = '';
+
+        while ($input !== '') {
+            [$input, $output] = $this->applyDotSegmentStep($input, $output);
+        }
+
+        return $output;
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private function applyDotSegmentStep(string $input, string $output): array
+    {
+        return match (true) {
+            str_starts_with($input, '/./') => ['/' . substr($input, 3), $output],
+            $input === '/.' => ['/', $output],
+            str_starts_with($input, '/../') => ['/' . substr($input, 4), $this->removeLastSegment($output)],
+            $input === '/..' => ['/', $this->removeLastSegment($output)],
+            default => $this->consumePathSegment($input, $output),
+        };
+    }
+
+    private function removeLastSegment(string $output): string
+    {
+        $lastSlash = strrpos($output, '/');
+
+        return $lastSlash === false ? '' : substr($output, 0, $lastSlash);
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private function consumePathSegment(string $input, string $output): array
+    {
+        $segmentStart = str_starts_with($input, '/') ? 1 : 0;
+        $nextSlash = strpos($input, '/', $segmentStart);
+        if ($nextSlash === false) {
+            return ['', $output . $input];
+        }
+
+        return [substr($input, $nextSlash), $output . substr($input, 0, $nextSlash)];
     }
 }

@@ -110,4 +110,25 @@ final class BaselineDebtCollectorTest extends TestCase
         $this->expectExceptionMessage('No baseline parser registered for tool "unknown".');
         $collector->collectFromLoader(['unknown' => ['file.txt']], $loader);
     }
+
+    public function testCollectFromFilesEnforcesPhpStanIncludeContainmentWithWorkspaceRoot(): void
+    {
+        $outsideDir = sys_get_temp_dir() . '/quality-notes-debt-outside-' . bin2hex(random_bytes(6));
+        mkdir($outsideDir, 0777, true);
+        file_put_contents($outsideDir . '/secret.neon', "parameters:\n    ignoreErrors:\n        - { message: '#secret#', path: src/Secret.php }\n");
+
+        try {
+            $collector = new BaselineDebtCollector([new PhpStanBaselineParser()]);
+            $baseline = $this->tempDir . '/phpstan-baseline.neon';
+            file_put_contents($baseline, sprintf("includes:\n    - ../%s/secret.neon\n", basename($outsideDir)));
+
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage('resolves outside the workspace root');
+            $collector->collectFromFiles(['phpstan' => [$baseline]], $this->tempDir);
+        } finally {
+            if (is_dir($outsideDir)) {
+                (new Process(['rm', '-rf', $outsideDir]))->run();
+            }
+        }
+    }
 }

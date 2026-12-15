@@ -14,9 +14,10 @@ use PhpParser\Node\Expr\BinaryOp\LogicalOr;
 use PhpParser\Node\Expr\BinaryOp\LogicalXor;
 use PhpParser\Node\Expr\Ternary;
 use PhpParser\Node\MatchArm;
+use PhpParser\Node\PropertyHook;
 use PhpParser\Node\Stmt\Case_;
 use PhpParser\Node\Stmt\Catch_;
-use PhpParser\Node\Stmt\Class_;
+use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\Do_;
 use PhpParser\Node\Stmt\ElseIf_;
 use PhpParser\Node\Stmt\For_;
@@ -64,7 +65,7 @@ final readonly class CyclomaticComplexityCalculator
 
     private function visitNode(Node $node): int
     {
-        if ($node instanceof Function_ || $node instanceof Class_) {
+        if ($node instanceof ClassLike || $node instanceof Function_ || $node instanceof PropertyHook) {
             return 0;
         }
 

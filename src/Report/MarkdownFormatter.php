@@ -794,52 +794,68 @@ final readonly class MarkdownFormatter
         $escapedName = str_replace('|', '\|', $itemDiff->name);
 
         if ($itemDiff->type === ItemChangeType::Removed) {
-            $baseline = $itemDiff->baseline;
-            $coverageStr = $baseline !== null ? sprintf('~~%.2f%%~~', $baseline->percentage) : '—';
-            $statementsStr = $baseline !== null ? sprintf('~~%d/%d~~', $baseline->covered, $baseline->statements) : '—';
-
-            return sprintf(
-                '| ~~`%s`~~ | %s | %s Removed | %s |',
-                $escapedName,
-                $coverageStr,
-                ReportIcon::Removed->value,
-                $statementsStr,
-            );
-        }
-
-        $current = $itemDiff->current;
-        $coverageStr = $current !== null ? sprintf('%.2f%%', $current->percentage) : '—';
-        $changeStr = $itemDiff->type === ItemChangeType::Added
-            ? ($itemDiff->isNewWithLowCoverage($newFileCoverageThreshold)
-                ? ReportIcon::Warning->value . ' **New (low coverage)**'
-                : ReportIcon::Added->value . ' New')
-            : $this->formatFloatDeltaBadge($itemDiff->percentageDelta);
-
-        if (
-            $itemDiff->type === ItemChangeType::Modified
-            && $itemDiff->percentageDelta === 0.0
-            && ($itemDiff->statementsDelta !== 0 || $itemDiff->coveredDelta !== 0)
-            && $itemDiff->baseline !== null
-            && $current !== null
-        ) {
-            $statementsStr = sprintf(
-                '%d/%d → %d/%d',
-                $itemDiff->baseline->covered,
-                $itemDiff->baseline->statements,
-                $current->covered,
-                $current->statements,
-            );
-        } else {
-            $statementsStr = $current !== null ? sprintf('%d/%d', $current->covered, $current->statements) : '—';
+            return $this->formatRemovedCoverageRow($escapedName, $itemDiff->baseline);
         }
 
         return sprintf(
             '| `%s` | %s | %s | %s |',
             $escapedName,
+            $this->formatCoveragePercentage($itemDiff->current),
+            $this->formatCoverageChange($itemDiff, $newFileCoverageThreshold),
+            $this->formatCoverageStatements($itemDiff),
+        );
+    }
+
+    private function formatRemovedCoverageRow(string $escapedName, ?ItemMetrics $baseline): string
+    {
+        $coverageStr = $baseline !== null ? sprintf('~~%.2f%%~~', $baseline->percentage) : '—';
+        $statementsStr = $baseline !== null ? sprintf('~~%d/%d~~', $baseline->covered, $baseline->statements) : '—';
+
+        return sprintf(
+            '| ~~`%s`~~ | %s | %s Removed | %s |',
+            $escapedName,
             $coverageStr,
-            $changeStr,
+            ReportIcon::Removed->value,
             $statementsStr,
         );
+    }
+
+    private function formatCoveragePercentage(?ItemMetrics $current): string
+    {
+        return $current !== null ? sprintf('%.2f%%', $current->percentage) : '—';
+    }
+
+    private function formatCoverageChange(ItemDiff $itemDiff, float $newFileCoverageThreshold): string
+    {
+        if ($itemDiff->type !== ItemChangeType::Added) {
+            return $this->formatFloatDeltaBadge($itemDiff->percentageDelta);
+        }
+
+        return $itemDiff->isNewWithLowCoverage($newFileCoverageThreshold)
+            ? ReportIcon::Warning->value . ' **New (low coverage)**'
+            : ReportIcon::Added->value . ' New';
+    }
+
+    private function formatCoverageStatements(ItemDiff $itemDiff): string
+    {
+        $hasCountChange = $itemDiff->statementsDelta !== 0 || $itemDiff->coveredDelta !== 0;
+        if (
+            $itemDiff->type === ItemChangeType::Modified
+            && $itemDiff->percentageDelta === 0.0
+            && $hasCountChange
+            && $itemDiff->baseline !== null
+            && $itemDiff->current !== null
+        ) {
+            return sprintf(
+                '%d/%d → %d/%d',
+                $itemDiff->baseline->covered,
+                $itemDiff->baseline->statements,
+                $itemDiff->current->covered,
+                $itemDiff->current->statements,
+            );
+        }
+
+        return $itemDiff->current !== null ? sprintf('%d/%d', $itemDiff->current->covered, $itemDiff->current->statements) : '—';
     }
 
     private function formatBaselineHeaderLine(QualityDiff $diff): string

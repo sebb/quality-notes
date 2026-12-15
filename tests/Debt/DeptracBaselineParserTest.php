@@ -160,4 +160,83 @@ final class DeptracBaselineParserTest extends TestCase
             }
         }
     }
+
+    public function testClassifiesWindowsPathsAsFileTokensWhilePreservingFqcns(): void
+    {
+        $baselinePath = $this->tempDir . '/deptrac-windows.yaml';
+        $yaml = <<<'YAML'
+            deptrac:
+              skip_violations:
+                'C:\repo\src\Bootstrap.php':
+                  - App\Kernel
+                'src\Bootstrap.php':
+                  - App\Config
+                '.\src\Relative.php':
+                  - App\Logger
+                '..\other\Bootstrap.PHP':
+                  - App\Router
+                'C:\repo\src\bootstrap':
+                  - App\Console
+                '\App\Foo':
+                  - App\Bar
+                'App\Foo':
+                  - App\Baz
+            YAML;
+        file_put_contents($baselinePath, $yaml);
+
+        $summary = (new DeptracBaselineParser())->parseFile($baselinePath, 'C:\\repo');
+
+        self::assertSame(7, $summary->total);
+        self::assertSame([
+            '../other/Bootstrap.PHP' => 1,
+            'App\Foo' => 2,
+            'src/Bootstrap.php' => 2,
+            'src/Relative.php' => 1,
+            'src/bootstrap' => 1,
+        ], $summary->items);
+    }
+
+    public function testTreatsExtensionlessUncPathsAsFileTokens(): void
+    {
+        $baselinePath = $this->tempDir . '/deptrac-unc.yaml';
+        $yaml = <<<'YAML'
+            deptrac:
+              skip_violations:
+                '\\server\share\src\Bootstrap':
+                  - App\Kernel
+                '\\server\share\src\Bootstrap.php':
+                  - App\Config
+                '\\server\share\src\Deep\Worker':
+                  - App\Console
+            YAML;
+        file_put_contents($baselinePath, $yaml);
+
+        $summary = (new DeptracBaselineParser())->parseFile($baselinePath, '\\\\server\\share');
+
+        self::assertSame(3, $summary->total);
+        self::assertSame([
+            'src/Bootstrap' => 1,
+            'src/Bootstrap.php' => 1,
+            'src/Deep/Worker' => 1,
+        ], $summary->items);
+    }
+
+    public function testRejectsOversizedBaselineFileAndContent(): void
+    {
+        $parser = new DeptracBaselineParser(maxFileBytes: 32);
+
+        $oversizedFile = $this->tempDir . '/oversized-deptrac.yaml';
+        file_put_contents($oversizedFile, str_repeat('#', 64));
+
+        try {
+            $parser->parseFile($oversizedFile, $this->tempDir);
+            self::fail('Expected InvalidArgumentException for oversized Deptrac file.');
+        } catch (InvalidArgumentException $e) {
+            self::assertStringContainsString('exceeds maximum allowed size of 32 bytes', $e->getMessage());
+        }
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('exceeds maximum allowed size of 32 bytes');
+        $parser->parseContent(str_repeat('#', 64), 'deptrac.baseline.yaml');
+    }
 }

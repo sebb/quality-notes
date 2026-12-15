@@ -62,8 +62,25 @@ final readonly class QualitySnapshot
             $details[] = sprintf('coverage %.2f%% (%d/%d statements)', $project->percentage, $project->covered, $project->statements);
         }
 
-        if ($this->complexity !== null && $this->types !== null) {
-            $details[] = $this->formatAstSummary($this->complexity, $this->types);
+        if ($this->complexity !== null) {
+            $details[] = sprintf(
+                'cognitive max %d / avg %.2f',
+                $this->complexity->project->cognitive->max,
+                $this->complexity->project->cognitive->avg,
+            );
+        }
+
+        if ($this->types !== null) {
+            $mixedSuffix = ($this->types->project->mixed ?? 0) > 0
+                ? sprintf(', %d mixed', $this->types->project->mixed)
+                : '';
+            $details[] = sprintf(
+                'types %.2f%% (%d/%d%s)',
+                $this->types->project->percentage,
+                $this->types->project->typed,
+                $this->types->project->total,
+                $mixedSuffix,
+            );
         }
 
         if ($this->debt !== null) {
@@ -84,6 +101,7 @@ final readonly class QualitySnapshot
             types: $incoming->types ?? $this->types,
             debt: $this->mergeDebt($incoming->debt),
             extra: array_replace($this->extra, $incoming->extra),
+            metadata: $this->mergeMetadata($incoming),
         );
     }
 
@@ -110,20 +128,26 @@ final readonly class QualitySnapshot
         return $this->debt->merge($incoming);
     }
 
-    private function formatAstSummary(ComplexitySummary $complexity, TypeCoverageSummary $types): string
+    private function mergeMetadata(self $incoming): SourceMetadata
     {
-        $mixedSuffix = ($types->project->mixed ?? 0) > 0
-            ? sprintf(', %d mixed', $types->project->mixed)
-            : '';
+        $preferIncomingLocations = $incoming->complexity !== null
+            || ($incoming->coverage !== null && $this->complexity === null);
+        $itemLocations = $preferIncomingLocations
+            ? $incoming->metadata->itemLocations + $this->metadata->itemLocations
+            : $this->metadata->itemLocations + $incoming->metadata->itemLocations;
 
-        return sprintf(
-            'cognitive max %d / avg %.2f, types %.2f%% (%d/%d%s)',
-            $complexity->project->cognitive->max,
-            $complexity->project->cognitive->avg,
-            $types->project->percentage,
-            $types->project->typed,
-            $types->project->total,
-            $mixedSuffix,
+        $cognitiveHotspots = $incoming->complexity !== null
+            ? $incoming->metadata->cognitiveHotspots
+            : [...$this->metadata->cognitiveHotspots, ...$incoming->metadata->cognitiveHotspots];
+
+        $crapHotspots = $incoming->coverage !== null
+            ? $incoming->metadata->crapHotspots
+            : [...$this->metadata->crapHotspots, ...$incoming->metadata->crapHotspots];
+
+        return new SourceMetadata(
+            itemLocations: $itemLocations,
+            cognitiveHotspots: $cognitiveHotspots,
+            crapHotspots: $crapHotspots,
         );
     }
 

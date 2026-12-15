@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace Sebb\QualityNotes\Tests\Analysis;
 
+use PhpParser\Node\Expr\Variable;
+use PhpParser\Node\Identifier;
+use PhpParser\Node\Param;
+use PhpParser\Node\PropertyHook;
 use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
 use PhpParser\ParserFactory;
 use PHPUnit\Framework\TestCase;
 use Sebb\QualityNotes\Analysis\TypeCoverageCalculator;
@@ -186,5 +191,107 @@ final class TypeCoverageCalculatorTest extends TestCase
         self::assertSame(10, $metrics->total);
         self::assertSame(0, $metrics->mixed);
         self::assertSame(90.0, $metrics->percentage);
+    }
+
+    public function testHandlesPhp84PropertyHooksReturnExemptionAndSetParamInheritance(): void
+    {
+        $code = <<<'PHP'
+        <?php
+
+        interface HookContract
+        {
+            public string $contractName { get; set; }
+        }
+
+        class HookDemo
+        {
+            public string $a {
+                set($v) {}
+            }
+
+            public mixed $b {
+                set($v) {}
+            }
+
+            public $c {
+                set($v) {}
+            }
+
+            public string $d {
+                set(string|\Stringable $v) {}
+            }
+
+            public string $e {
+                set {}
+            }
+
+            public string $f {
+                get => $this->a;
+            }
+
+            public string $g {
+                get {
+                    return $this->a;
+                }
+            }
+
+            public function __construct(
+                public string $p {
+                    set($v) {
+                        $fn = fn($x) => $x;
+                        $this->p = (string) $fn($v);
+                    }
+                },
+            ) {
+            }
+        }
+        PHP;
+
+        $parser = (new ParserFactory())->createForNewestSupportedVersion();
+        $ast = $parser->parse($code);
+        self::assertNotNull($ast);
+
+        $metrics = (new TypeCoverageCalculator(new NodeFinder()))->calculateFile($ast);
+
+        // Properties: $contractName (string), $a (string), $b (mixed), $c (untyped), $d (string), $e (string), $f (string), $g (string), $p (string) -> 8/9 typed, 1 mixed
+        self::assertSame(8, $metrics->properties->typed);
+        self::assertSame(9, $metrics->properties->total);
+        self::assertSame(1, $metrics->properties->mixed);
+
+        // Params:
+        // $a::set($v) -> inherits string (1/1)
+        // $b::set($v) -> inherits mixed (1/1, 1 mixed)
+        // $c::set($v) -> inherits null (0/1)
+        // $d::set(string|\Stringable $v) -> explicit (1/1)
+        // $p::set($v) -> inherits string (1/1)
+        // nested arrow fn($x) inside $p::set -> untyped (0/1, does NOT inherit $p's type)
+        // Total params: 4/6 typed, 1 mixed
+        self::assertSame(4, $metrics->params->typed);
+        self::assertSame(6, $metrics->params->total);
+        self::assertSame(1, $metrics->params->mixed);
+
+        // Returns: ONLY the nested arrow fn($x) => $x (0/1); PropertyHook and __construct are exempted
+        self::assertSame(0, $metrics->returns->typed);
+        self::assertSame(1, $metrics->returns->total);
+        self::assertSame(0, $metrics->returns->mixed);
+    }
+
+    public function testHandlesStandalonePropertyHookWithoutEnclosingProperty(): void
+    {
+        $visitor = (new TypeCoverageCalculator(new NodeFinder()))->createVisitor();
+        $traverser = new NodeTraverser();
+        $traverser->addVisitor($visitor);
+
+        $hook = new PropertyHook(
+            name: new Identifier('set'),
+            body: [],
+            subNodes: ['params' => [new Param(new Variable('value'))]],
+        );
+        $traverser->traverse([$hook]);
+
+        $metrics = $visitor->toMetrics();
+        self::assertSame(0, $metrics->params->typed);
+        self::assertSame(1, $metrics->params->total);
+        self::assertSame(0, $metrics->returns->total);
     }
 }

@@ -5,7 +5,13 @@ declare(strict_types=1);
 namespace Sebb\QualityNotes\Tests\Coverage;
 
 use InvalidArgumentException;
+use PhpParser\NodeFinder;
+use PhpParser\ParserFactory;
 use PHPUnit\Framework\TestCase;
+use Sebb\QualityNotes\Analysis\CognitiveComplexityCalculator;
+use Sebb\QualityNotes\Analysis\CyclomaticComplexityCalculator;
+use Sebb\QualityNotes\Analysis\SourceAnalyzer;
+use Sebb\QualityNotes\Analysis\TypeCoverageCalculator;
 use Sebb\QualityNotes\Coverage\CloverParser;
 use Sebb\QualityNotes\Coverage\ItemMetrics;
 use Sebb\QualityNotes\Serializer\QualitySerializer;
@@ -211,6 +217,124 @@ final class CloverParserTest extends TestCase
         }
     }
 
+    public function testFilesystemRootWorkspaceStripsLeadingSlashFromCloverPaths(): void
+    {
+        $xml = <<<'XML'
+        <?xml version="1.0" encoding="UTF-8"?>
+        <coverage generated="1700000000">
+          <project timestamp="1700000000">
+            <file name="/src/A.php">
+              <class name="App\A"/>
+              <metrics statements="10" coveredstatements="8"/>
+            </file>
+            <file name="/src/helpers.php">
+              <line num="5" type="method" name="helper" complexity="3" crap="12.5" count="1"/>
+              <metrics statements="10" coveredstatements="6"/>
+            </file>
+            <metrics statements="20" coveredstatements="14"/>
+          </project>
+        </coverage>
+        XML;
+
+        $summary = (new CloverParser())->parseXml($xml, '/');
+
+        self::assertArrayHasKey('src/helpers.php', $summary->items);
+        self::assertSame('src/helpers.php', $summary->metadata->itemLocations['src/helpers.php']->path);
+        self::assertArrayHasKey('App\A', $summary->items);
+        self::assertSame('src/A.php', $summary->metadata->itemLocations['App\A']->path);
+    }
+
+    public function testFilesystemRootWorkspaceMatchesCloverAndSourceAnalyzerKeys(): void
+    {
+        $tempDir = sys_get_temp_dir() . '/root-workspace-parity-' . bin2hex(random_bytes(4));
+        mkdir($tempDir . '/src', 0777, true);
+        $filePath = $tempDir . '/src/helpers.php';
+        file_put_contents($filePath, "<?php\nfunction helper(\$value): int { return \$value ? 1 : 0; }\n");
+
+        try {
+            $realFile = str_replace('\\', '/', realpath($filePath) ?: $filePath);
+            $xml = <<<XML
+            <?xml version="1.0" encoding="UTF-8"?>
+            <coverage generated="1700000000">
+              <project timestamp="1700000000">
+                <file name="{$realFile}">
+                  <metrics statements="10" coveredstatements="8"/>
+                </file>
+                <metrics statements="10" coveredstatements="8"/>
+              </project>
+            </coverage>
+            XML;
+
+            $cloverSummary = (new CloverParser())->parseXml($xml, '/');
+            $nodeFinder = new NodeFinder();
+            $analyzer = new SourceAnalyzer(
+                new CyclomaticComplexityCalculator(),
+                new CognitiveComplexityCalculator(),
+                new TypeCoverageCalculator($nodeFinder),
+                (new ParserFactory())->createForNewestSupportedVersion(),
+            );
+            $analysis = $analyzer->analyze([$realFile], '/');
+
+            $expected = ltrim($realFile, '/');
+            self::assertArrayHasKey($expected, $cloverSummary->items);
+            self::assertArrayHasKey($expected, $analysis->complexity->items);
+            self::assertSame($expected, $cloverSummary->metadata->itemLocations[$expected]->path);
+            self::assertSame($expected, $analysis->metadata->itemLocations[$expected]->path);
+            self::assertSame(
+                array_keys($cloverSummary->items),
+                array_keys($analysis->metadata->itemLocations),
+            );
+        } finally {
+            @unlink($filePath);
+            @rmdir($tempDir . '/src');
+            @rmdir($tempDir);
+        }
+    }
+
+    public function testNoncanonicalWorkspaceAndCloverPathsStillMatchSourceAnalyzerKeys(): void
+    {
+        $tempDir = sys_get_temp_dir() . '/noncanonical-workspace-' . bin2hex(random_bytes(4));
+        mkdir($tempDir . '/src', 0777, true);
+        $filePath = $tempDir . '/src/helpers.php';
+        file_put_contents($filePath, "<?php\nfunction helper(\$value): int { return \$value ? 1 : 0; }\n");
+
+        try {
+            $realDir = str_replace('\\', '/', realpath($tempDir) ?: $tempDir);
+            $workspace = $realDir . '/src/..';
+            $noncanonicalFile = $realDir . '/src/../src/helpers.php';
+            $xml = <<<XML
+            <?xml version="1.0" encoding="UTF-8"?>
+            <coverage generated="1700000000">
+              <project timestamp="1700000000">
+                <file name="{$noncanonicalFile}">
+                  <metrics statements="10" coveredstatements="8"/>
+                </file>
+                <metrics statements="10" coveredstatements="8"/>
+              </project>
+            </coverage>
+            XML;
+
+            $cloverSummary = (new CloverParser())->parseXml($xml, $workspace);
+            $nodeFinder = new NodeFinder();
+            $analyzer = new SourceAnalyzer(
+                new CyclomaticComplexityCalculator(),
+                new CognitiveComplexityCalculator(),
+                new TypeCoverageCalculator($nodeFinder),
+                (new ParserFactory())->createForNewestSupportedVersion(),
+            );
+            $analysis = $analyzer->analyze([$filePath], $workspace);
+
+            self::assertArrayHasKey('src/helpers.php', $cloverSummary->items);
+            self::assertArrayHasKey('src/helpers.php', $analysis->complexity->items);
+            self::assertSame('src/helpers.php', $cloverSummary->metadata->itemLocations['src/helpers.php']->path);
+            self::assertSame('src/helpers.php', $analysis->metadata->itemLocations['src/helpers.php']->path);
+        } finally {
+            @unlink($filePath);
+            @rmdir($tempDir . '/src');
+            @rmdir($tempDir);
+        }
+    }
+
     public function testItemMetricsAddCombinesStatementsAndNullableCrapMetrics(): void
     {
         $noCrapA = new ItemMetrics(statements: 10, covered: 8);
@@ -273,5 +397,144 @@ final class CloverParserTest extends TestCase
         self::assertSame('src/BoundaryCrap.php', $hotspot->path);
         self::assertSame(29, $hotspot->line);
         self::assertSame(30.01, $hotspot->value);
+    }
+
+    public function testThrowsWithXmlErrorDetailsAndRestoresLibxmlState(): void
+    {
+        $parser = new CloverParser();
+
+        try {
+            $parser->parseXml("<coverage>\n  <broken");
+            self::fail('Expected InvalidArgumentException to be thrown.');
+        } catch (InvalidArgumentException $exception) {
+            self::assertStringStartsWith('Invalid Clover XML content.', $exception->getMessage());
+            self::assertStringContainsString('line 2', $exception->getMessage());
+            self::assertStringContainsString('column', $exception->getMessage());
+        }
+
+        self::assertSame([], libxml_get_errors());
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Invalid Clover XML content.');
+        $parser->parseXml('');
+    }
+
+    public function testIgnoresExternalNetworkDtdAndEntitiesSafely(): void
+    {
+        $xml = <<<'XML'
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE coverage SYSTEM "http://127.0.0.1:1/nonexistent.dtd" [
+          <!ENTITY xxe SYSTEM "http://127.0.0.1:1/secret.txt">
+        ]>
+        <coverage generated="1700000000">
+          <project timestamp="1700000000">
+            <file name="/app/src/Safe.php">
+              <class name="App\Safe"/>
+              <metrics statements="10" coveredstatements="9"/>
+            </file>
+            <metrics statements="10" coveredstatements="9"/>
+          </project>
+        </coverage>
+        XML;
+
+        $summary = (new CloverParser())->parseXml($xml, '/app');
+
+        self::assertArrayHasKey('App\Safe', $summary->items);
+        self::assertSame(90.0, $summary->items['App\Safe']->percentage);
+    }
+
+    public function testIgnoresNonFiniteCrapValues(): void
+    {
+        $xml = <<<'XML'
+        <?xml version="1.0" encoding="UTF-8"?>
+        <coverage generated="1700000000">
+          <project timestamp="1700000000">
+            <file name="/app/src/Overflow.php">
+              <class name="App\Overflow"/>
+              <line num="10" type="method" name="huge" complexity="1" crap="1e999" count="0"/>
+              <line num="11" type="method" name="posInf" complexity="1" crap="INF" count="0"/>
+              <line num="12" type="method" name="negInf" complexity="1" crap="-INF" count="0"/>
+              <line num="13" type="method" name="nanVal" complexity="1" crap="NaN" count="0"/>
+              <line num="14" type="method" name="valid" complexity="3" crap="12.5" count="1"/>
+              <metrics statements="10" coveredstatements="8"/>
+            </file>
+            <file name="/app/src/OnlyInfinite.php">
+              <class name="App\OnlyInfinite"/>
+              <line num="5" type="method" name="hugeOnly" complexity="1" crap="1e999" count="0"/>
+              <metrics statements="5" coveredstatements="5"/>
+            </file>
+            <metrics statements="15" coveredstatements="13"/>
+          </project>
+        </coverage>
+        XML;
+
+        $summary = (new CloverParser())->parseXml($xml, '/app');
+
+        self::assertSame(12.5, $summary->project->maxCrap);
+        self::assertSame(0, $summary->project->crapHotspots);
+        self::assertSame(12.5, $summary->items['App\Overflow']->maxCrap);
+        self::assertSame(0, $summary->items['App\Overflow']->crapHotspots);
+        self::assertNull($summary->items['App\OnlyInfinite']->maxCrap);
+        self::assertNull($summary->items['App\OnlyInfinite']->crapHotspots);
+        self::assertSame([], $summary->metadata->crapHotspots);
+
+        $json = QualitySerializer::createDefault()->serializeSnapshot(new QualitySnapshot(coverage: $summary));
+        self::assertStringContainsString('"max_crap": 12.5', $json);
+    }
+
+    public function testFiltersAnonymousClassesWhenResolvingItemKey(): void
+    {
+        $xml = <<<'XML'
+        <?xml version="1.0" encoding="UTF-8"?>
+        <coverage generated="1700000000">
+          <project timestamp="1700000000">
+            <file name="/app/src/Demo.php">
+              <class name="App\Service\Demo"/>
+              <class name="App\Service\Demo@anonymous/src/Demo.php:12$1"/>
+              <class name=""/>
+              <metrics statements="20" coveredstatements="18"/>
+            </file>
+            <file name="/app/src/script.php">
+              <class name="class@anonymous/src/script.php:3$0"/>
+              <metrics statements="10" coveredstatements="5"/>
+            </file>
+            <file name="/app/src/Multi.php">
+              <class name="App\First"/>
+              <class name="App\Second"/>
+              <metrics statements="10" coveredstatements="10"/>
+            </file>
+            <metrics statements="40" coveredstatements="33"/>
+          </project>
+        </coverage>
+        XML;
+
+        $summary = (new CloverParser())->parseXml($xml, '/app');
+
+        self::assertCount(3, $summary->items);
+        self::assertArrayHasKey('App\Service\Demo', $summary->items);
+        self::assertArrayHasKey('src/script.php', $summary->items);
+        self::assertArrayHasKey('src/Multi.php', $summary->items);
+    }
+
+    public function testThrowsForUnreadableFile(): void
+    {
+        $tempFile = sys_get_temp_dir() . '/clover-unreadable-' . bin2hex(random_bytes(4)) . '.xml';
+        file_put_contents($tempFile, '<coverage><project><metrics statements="0" coveredstatements="0"/></project></coverage>');
+        chmod($tempFile, 0o000);
+
+        if (@file_get_contents($tempFile) !== false) {
+            @chmod($tempFile, 0o644);
+            @unlink($tempFile);
+            self::markTestSkipped('Current user can read chmod 0000 files.');
+        }
+
+        try {
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage('does not exist or is not readable');
+            (new CloverParser())->parseFile($tempFile);
+        } finally {
+            @chmod($tempFile, 0o644);
+            @unlink($tempFile);
+        }
     }
 }

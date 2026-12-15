@@ -11,7 +11,7 @@ use Nette\Neon\Neon;
 use Sebb\QualityNotes\Support\PathHelper;
 use Sebb\QualityNotes\Support\TextHelper;
 
-final readonly class PhpStanBaselineParser implements BaselineParserInterface
+final readonly class PhpStanBaselineParser extends AbstractBaselineParser
 {
     public const string TOOL_SLUG = 'phpstan';
 
@@ -64,10 +64,7 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
             return new ToolDebtSummary(total: 0, items: []);
         }
 
-        $content = is_file($filePath) ? @file_get_contents($filePath) : false;
-        if ($content === false) {
-            throw new InvalidArgumentException(sprintf('PHPStan baseline file "%s" does not exist or is not readable.', $filePath));
-        }
+        $content = $this->readBaselineFile($filePath, 'PHPStan', $this->maxFileBytes);
 
         $activeStack[$canonicalPath] = true;
 
@@ -100,6 +97,8 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
         array &$activeStack,
         array &$loaded,
     ): ToolDebtSummary {
+        $this->assertContentWithinLimit($content, $baselineRelativePath, 'PHPStan', $this->maxFileBytes);
+
         $activeStack[$baselineRelativePath] = true;
 
         try {
@@ -135,7 +134,7 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
             return null;
         }
 
-        if (!is_array($decoded)) {
+        if (!is_array($decoded) || ($decoded !== [] && array_is_list($decoded))) {
             throw new InvalidArgumentException(sprintf('PHPStan baseline "%s" must decode to a NEON map.', $sourceLabel));
         }
 
@@ -157,7 +156,7 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
             return new ToolDebtSummary(total: 0, items: []);
         }
 
-        if (!is_array($parameters)) {
+        if (!is_array($parameters) || ($parameters !== [] && array_is_list($parameters))) {
             throw new InvalidArgumentException(sprintf('PHPStan baseline "%s" must have a "parameters" map.', $sourceLabel));
         }
 
@@ -175,7 +174,7 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
 
         foreach ($ignoreErrors as $entry) {
             if (is_string($entry)) {
-                ++$total;
+                $this->recordItemCount($total, $items, null, 1);
                 continue;
             }
 
@@ -186,9 +185,7 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
             $this->accumulateIgnoreEntry($entry, $baseDir, $workspaceRoots, $sourceLabel, $total, $items);
         }
 
-        ksort($items);
-
-        return new ToolDebtSummary(total: $total, items: $items);
+        return $this->buildToolSummary($total, $items);
     }
 
     /**
@@ -204,31 +201,27 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
         int &$total,
         array &$items,
     ): void {
-        $this->assertNoPathsWithCount($entry, $sourceLabel);
+        $this->assertValidEntryCombinations($entry, $sourceLabel);
 
         $count = $this->parseEntryCount($entry, $sourceLabel);
         $paths = $this->parseEntryPaths($entry, $sourceLabel);
 
         if ($paths === []) {
-            $total += $count;
+            $this->recordItemCount($total, $items, null, $count);
 
             return;
         }
 
         foreach ($paths as $rawPath) {
             $normalized = $this->resolveItemPath($rawPath, $baseDir, $workspaceRoots);
-            $total += $count;
-
-            if ($count > 0) {
-                $items[$normalized] = ($items[$normalized] ?? 0) + $count;
-            }
+            $this->recordItemCount($total, $items, $normalized, $count);
         }
     }
 
     /**
      * @param array<array-key, mixed> $entry
      */
-    private function assertNoPathsWithCount(array $entry, string $sourceLabel): void
+    private function assertValidEntryCombinations(array $entry, string $sourceLabel): void
     {
         if (
             array_key_exists('paths', $entry)
@@ -237,6 +230,15 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
             && $entry['count'] !== null
         ) {
             throw new InvalidArgumentException(sprintf('PHPStan baseline "%s" cannot combine "paths" with "count" in an ignoreErrors entry.', $sourceLabel));
+        }
+
+        if (
+            array_key_exists('path', $entry)
+            && $entry['path'] !== null
+            && array_key_exists('paths', $entry)
+            && $entry['paths'] !== null
+        ) {
+            throw new InvalidArgumentException(sprintf('PHPStan baseline "%s" cannot combine "path" with "paths" in an ignoreErrors entry.', $sourceLabel));
         }
     }
 
@@ -332,6 +334,9 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
     ): ToolDebtSummary {
         foreach ($this->extractIncludes($decoded, $sourceLabel) as $include) {
             $includePath = $this->joinPath($baseDir, $include);
+            if ($workspaceRoots !== []) {
+                $this->assertFileIncludeWithinWorkspace($includePath, $workspaceRoots, $include);
+            }
             $summary = $summary->add($this->parseFileRecursive($includePath, $workspaceRoots, $activeStack, $loaded));
         }
 
@@ -364,6 +369,13 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
 
         foreach ($includes as $include) {
             $includeRelPath = $this->normalizeRelativePath($this->joinPath($baseDir, $include));
+            if (
+                PathHelper::isAbsolute($includeRelPath)
+                || $includeRelPath === '..'
+                || str_starts_with($includeRelPath, '../')
+            ) {
+                throw new InvalidArgumentException(sprintf('Included PHPStan baseline "%s" resolves outside the workspace root.', $include));
+            }
             if (isset($activeStack[$includeRelPath])) {
                 throw new InvalidArgumentException(sprintf('Circular include detected in PHPStan baseline "%s".', $includeRelPath));
             }
@@ -411,22 +423,44 @@ final readonly class PhpStanBaselineParser implements BaselineParserInterface
     /**
      * @param list<string> $workspaceRoots
      */
+    private function assertFileIncludeWithinWorkspace(string $includePath, array $workspaceRoots, string $rawInclude): void
+    {
+        if (!$this->isPathWithinWorkspaceRoots($includePath, $workspaceRoots)) {
+            throw new InvalidArgumentException(sprintf('Included PHPStan baseline "%s" resolves outside the workspace root.', $rawInclude));
+        }
+
+        $realPath = realpath($includePath);
+        if ($realPath !== false && !$this->isPathWithinWorkspaceRoots($realPath, $workspaceRoots)) {
+            throw new InvalidArgumentException(sprintf('Included PHPStan baseline "%s" resolves outside the workspace root.', $rawInclude));
+        }
+    }
+
+    /**
+     * @param list<string> $workspaceRoots
+     */
+    private function isPathWithinWorkspaceRoots(string $path, array $workspaceRoots): bool
+    {
+        $normalized = PathHelper::normalizePath($path);
+
+        foreach ($workspaceRoots as $root) {
+            if ($normalized === $root || str_starts_with($normalized, $root . '/')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<string> $workspaceRoots
+     */
     private function resolveItemPath(string $rawPath, string $baseDir, array $workspaceRoots): string
     {
         $joined = PathHelper::isAbsolute($rawPath)
             ? $rawPath
             : $this->joinPath($baseDir, $rawPath);
 
-        $normalized = PathHelper::normalizePath($joined);
-
-        foreach ($workspaceRoots as $root) {
-            $prefix = $root . '/';
-            if (str_starts_with($normalized, $prefix)) {
-                return substr($normalized, strlen($prefix));
-            }
-        }
-
-        return $this->normalizeRelativePath($normalized);
+        return PathHelper::stripWorkspaceRoot($joined, $workspaceRoots);
     }
 
     private function resolveDirectory(string $filePath): string

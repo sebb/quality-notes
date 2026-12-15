@@ -142,33 +142,21 @@ final readonly class ProjectConfig
         return $cliPath ?? $this->resolveRelativeToBase($this->markdownOut);
     }
 
-    public function resolveGates(
-        ?float $failUnder,
-        ?float $maxDrop,
-        ?float $maxCrap,
-        ?int $maxCognitiveComplexity,
-        ?int $maxComplexityIncrease,
-        ?float $minTypeCoverage,
-        ?float $maxTypeCoverageDrop,
-        ?float $newFileCoverageThreshold,
-        ?int $maxMixedTypes = null,
-        ?int $maxMixedTypesIncrease = null,
-        ?int $maxDebt = null,
-        ?int $maxDebtIncrease = null,
-    ): QualityGates {
+    public function resolveGates(QualityGates $cliGates): QualityGates
+    {
         return new QualityGates(
-            failUnder: $failUnder ?? $this->gates->failUnder,
-            maxDrop: $maxDrop ?? $this->gates->maxDrop,
-            maxCrap: $maxCrap ?? $this->gates->maxCrap,
-            maxCognitiveComplexity: $maxCognitiveComplexity ?? $this->gates->maxCognitiveComplexity,
-            maxComplexityIncrease: $maxComplexityIncrease ?? $this->gates->maxComplexityIncrease,
-            minTypeCoverage: $minTypeCoverage ?? $this->gates->minTypeCoverage,
-            maxTypeCoverageDrop: $maxTypeCoverageDrop ?? $this->gates->maxTypeCoverageDrop,
-            newFileCoverageThreshold: $newFileCoverageThreshold ?? $this->gates->newFileCoverageThreshold,
-            maxMixedTypes: $maxMixedTypes ?? $this->gates->maxMixedTypes,
-            maxMixedTypesIncrease: $maxMixedTypesIncrease ?? $this->gates->maxMixedTypesIncrease,
-            maxDebt: $maxDebt ?? $this->gates->maxDebt,
-            maxDebtIncrease: $maxDebtIncrease ?? $this->gates->maxDebtIncrease,
+            failUnder: $cliGates->failUnder ?? $this->gates->failUnder,
+            maxDrop: $cliGates->maxDrop ?? $this->gates->maxDrop,
+            maxCrap: $cliGates->maxCrap ?? $this->gates->maxCrap,
+            maxCognitiveComplexity: $cliGates->maxCognitiveComplexity ?? $this->gates->maxCognitiveComplexity,
+            maxComplexityIncrease: $cliGates->maxComplexityIncrease ?? $this->gates->maxComplexityIncrease,
+            minTypeCoverage: $cliGates->minTypeCoverage ?? $this->gates->minTypeCoverage,
+            maxTypeCoverageDrop: $cliGates->maxTypeCoverageDrop ?? $this->gates->maxTypeCoverageDrop,
+            newFileCoverageThreshold: $cliGates->newFileCoverageThreshold ?? $this->gates->newFileCoverageThreshold,
+            maxMixedTypes: $cliGates->maxMixedTypes ?? $this->gates->maxMixedTypes,
+            maxMixedTypesIncrease: $cliGates->maxMixedTypesIncrease ?? $this->gates->maxMixedTypesIncrease,
+            maxDebt: $cliGates->maxDebt ?? $this->gates->maxDebt,
+            maxDebtIncrease: $cliGates->maxDebtIncrease ?? $this->gates->maxDebtIncrease,
         );
     }
 
