@@ -112,6 +112,24 @@ final readonly class CognitiveComplexityCalculator
         }
 
         return match ($node::class) {
+            If_::class, Switch_::class, Match_::class, For_::class, Foreach_::class,
+            While_::class, Do_::class, Catch_::class, Ternary::class => $this->visitControlStructure($node, $nesting, $functionName, $isMethod),
+            Closure::class, ArrowFunction::class => $this->visitClosureLike($node, $nesting, $functionName, $isMethod),
+            Goto_::class, Break_::class, Continue_::class => $this->visitTrivialNode($node),
+            BooleanAnd::class, LogicalAnd::class, BooleanOr::class, LogicalOr::class,
+            LogicalXor::class, BooleanNot::class => $this->visitBooleanNode($node, $nesting, $functionName, $isMethod, $lastBooleanKind),
+            MethodCall::class, StaticCall::class, FuncCall::class => $this->visitCallNode($node, $nesting, $functionName, $isMethod),
+            default => $this->visitDefaultNode($node, $nesting, $functionName, $isMethod),
+        };
+    }
+
+    private function visitControlStructure(
+        If_|Switch_|Match_|For_|Foreach_|While_|Do_|Catch_|Ternary $node,
+        int $nesting,
+        ?string $functionName,
+        bool $isMethod,
+    ): int {
+        return match ($node::class) {
             If_::class => $this->visitIf($node, $nesting, $functionName, $isMethod, isElseIf: false),
             Switch_::class => 1 + $nesting
                 + $this->visitSubtree($node->cond, $nesting, $functionName, $isMethod)
@@ -141,17 +159,50 @@ final readonly class CognitiveComplexityCalculator
                 + $this->visitSubtree($node->cond, $nesting, $functionName, $isMethod)
                 + $this->visitSubtree($node->if, $nesting + 1, $functionName, $isMethod)
                 + $this->visitSubtree($node->else, $nesting + 1, $functionName, $isMethod),
+            default => 0,
+        };
+    }
+
+    private function visitClosureLike(
+        Closure|ArrowFunction $node,
+        int $nesting,
+        ?string $functionName,
+        bool $isMethod,
+    ): int {
+        return match ($node::class) {
             Closure::class => $this->visitSubtree($node->stmts, $nesting + 1, $functionName, $isMethod),
             ArrowFunction::class => $this->visitSubtree($node->expr, $nesting + 1, $functionName, $isMethod),
-            Goto_::class => 1,
-            Break_::class, Continue_::class => $node->num instanceof Int_ && $node->num->value > 1 ? 1 : 0,
-            BooleanAnd::class, LogicalAnd::class => $this->visitBooleanOp($node, 'and', $nesting, $functionName, $isMethod, $lastBooleanKind),
-            BooleanOr::class, LogicalOr::class => $this->visitBooleanOp($node, 'or', $nesting, $functionName, $isMethod, $lastBooleanKind),
-            LogicalXor::class => $this->visitBooleanOp($node, 'xor', $nesting, $functionName, $isMethod, $lastBooleanKind),
-            BooleanNot::class => $this->visitBooleanNot($node, $nesting, $functionName, $isMethod, $lastBooleanKind),
-            MethodCall::class, StaticCall::class, FuncCall::class => $this->visitCallNode($node, $nesting, $functionName, $isMethod),
-            default => $this->visitDefaultNode($node, $nesting, $functionName, $isMethod),
+            default => 0,
         };
+    }
+
+    private function visitTrivialNode(Goto_|Break_|Continue_ $node): int
+    {
+        if ($node instanceof Goto_) {
+            return 1;
+        }
+
+        return $node->num instanceof Int_ && $node->num->value > 1 ? 1 : 0;
+    }
+
+    private function visitBooleanNode(
+        BooleanAnd|LogicalAnd|BooleanOr|LogicalOr|LogicalXor|BooleanNot $node,
+        int $nesting,
+        ?string $functionName,
+        bool $isMethod,
+        ?string &$lastBooleanKind,
+    ): int {
+        if ($node instanceof BooleanNot) {
+            return $this->visitBooleanNot($node, $nesting, $functionName, $isMethod, $lastBooleanKind);
+        }
+
+        $kind = match ($node::class) {
+            BooleanAnd::class, LogicalAnd::class => 'and',
+            BooleanOr::class, LogicalOr::class => 'or',
+            default => 'xor',
+        };
+
+        return $this->visitBooleanOp($node, $kind, $nesting, $functionName, $isMethod, $lastBooleanKind);
     }
 
     private function visitBooleanOp(
