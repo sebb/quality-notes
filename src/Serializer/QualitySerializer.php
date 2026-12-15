@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sebb\QualityNotes\Serializer;
 
+use ArrayObject;
 use InvalidArgumentException;
 use Sebb\QualityNotes\Diff\QualityDiff;
 use Sebb\QualityNotes\Snapshot\MetricSection;
@@ -59,8 +60,12 @@ final readonly class QualitySerializer
             AbstractObjectNormalizer::SKIP_NULL_VALUES => true,
         ]);
 
-        if ($snapshot->extra !== [] && is_array($normalized)) {
-            $normalized = $this->mergeExtraIntoArray($normalized, $snapshot);
+        if ($snapshot->extra !== []) {
+            if ($normalized instanceof ArrayObject) {
+                $normalized = new ArrayObject($this->mergeExtraIntoArray($normalized->getArrayCopy(), $snapshot));
+            } elseif (is_array($normalized)) {
+                $normalized = $this->mergeExtraIntoArray($normalized, $snapshot);
+            }
         }
 
         return $serializer->encode($normalized, JsonEncoder::FORMAT, [

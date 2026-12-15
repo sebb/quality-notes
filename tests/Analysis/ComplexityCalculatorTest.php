@@ -427,6 +427,63 @@ final class ComplexityCalculatorTest extends TestCase
         self::assertSame(2, $staticCog);
     }
 
+    public function testIndependentBooleanExpressionsDoNotShareChainState(): void
+    {
+        // echo arguments: two separate chains -> 2
+        [, $echoCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c, bool $d): void
+            {
+                echo $a && $b, $c && $d;
+            }
+        }
+        PHP);
+        self::assertSame(2, $echoCog);
+
+        // for condition list: nesting (+1) + two separate chains (+2)
+        [, $forCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c, bool $d): void
+            {
+                for (; $a && $b, $c && $d;) {
+                }
+            }
+        }
+        PHP);
+        self::assertSame(3, $forCog);
+
+        // for init and update lists: two chains each
+        [, $forPartsCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c, bool $d): void
+            {
+                for ($a && $b, $c && $d; ; $a || $b, $c || $d) {
+                }
+            }
+        }
+        PHP);
+        self::assertSame(5, $forPartsCog);
+
+        // match arms: match (+1) + one point per independent arm condition
+        [, $matchCog] = $this->measureMethod(<<<'PHP'
+        <?php
+        class Demo {
+            public function check(bool $a, bool $b, bool $c): string
+            {
+                return match (true) {
+                    $a && $b => 'ab',
+                    $c && $a => 'ca',
+                    default => 'none',
+                };
+            }
+        }
+        PHP);
+        self::assertSame(3, $matchCog);
+    }
+
     public function testAlternatingBooleanChainsAndLogicalXor(): void
     {
         [$orAndOrCyc, $orAndOrCog] = $this->measureMethod(<<<'PHP'

@@ -291,6 +291,50 @@ final class CloverParserTest extends TestCase
         }
     }
 
+    public function testNoncanonicalWorkspaceAndCloverPathsStillMatchSourceAnalyzerKeys(): void
+    {
+        $tempDir = sys_get_temp_dir() . '/noncanonical-workspace-' . bin2hex(random_bytes(4));
+        mkdir($tempDir . '/src', 0777, true);
+        $filePath = $tempDir . '/src/helpers.php';
+        file_put_contents($filePath, "<?php\nfunction helper(\$value): int { return \$value ? 1 : 0; }\n");
+
+        try {
+            $realDir = str_replace('\\', '/', realpath($tempDir) ?: $tempDir);
+            $workspace = $realDir . '/src/..';
+            $noncanonicalFile = $realDir . '/src/../src/helpers.php';
+            $xml = <<<XML
+            <?xml version="1.0" encoding="UTF-8"?>
+            <coverage generated="1700000000">
+              <project timestamp="1700000000">
+                <file name="{$noncanonicalFile}">
+                  <metrics statements="10" coveredstatements="8"/>
+                </file>
+                <metrics statements="10" coveredstatements="8"/>
+              </project>
+            </coverage>
+            XML;
+
+            $cloverSummary = (new CloverParser())->parseXml($xml, $workspace);
+            $nodeFinder = new NodeFinder();
+            $analyzer = new SourceAnalyzer(
+                new CyclomaticComplexityCalculator(),
+                new CognitiveComplexityCalculator(),
+                new TypeCoverageCalculator($nodeFinder),
+                (new ParserFactory())->createForNewestSupportedVersion(),
+            );
+            $analysis = $analyzer->analyze([$filePath], $workspace);
+
+            self::assertArrayHasKey('src/helpers.php', $cloverSummary->items);
+            self::assertArrayHasKey('src/helpers.php', $analysis->complexity->items);
+            self::assertSame('src/helpers.php', $cloverSummary->metadata->itemLocations['src/helpers.php']->path);
+            self::assertSame('src/helpers.php', $analysis->metadata->itemLocations['src/helpers.php']->path);
+        } finally {
+            @unlink($filePath);
+            @rmdir($tempDir . '/src');
+            @rmdir($tempDir);
+        }
+    }
+
     public function testItemMetricsAddCombinesStatementsAndNullableCrapMetrics(): void
     {
         $noCrapA = new ItemMetrics(statements: 10, covered: 8);

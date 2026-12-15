@@ -192,6 +192,60 @@ final class QualitySerializerTest extends TestCase
         self::assertStringContainsString('"items": {}', $json);
     }
 
+    public function testMergesExtraSectionsWhenNormalizerReturnsArrayObject(): void
+    {
+        $inner = QualitySerializer::createDefaultSerializer();
+        $arrayObjectSerializer = new class($inner) implements SerializerInterface, NormalizerInterface, EncoderInterface {
+            public function __construct(
+                private readonly SerializerInterface&NormalizerInterface&EncoderInterface $inner,
+            ) {
+            }
+
+            public function serialize(mixed $data, string $format, array $context = []): string
+            {
+                return $this->inner->serialize($data, $format, $context);
+            }
+
+            public function deserialize(mixed $data, string $type, string $format, array $context = []): mixed
+            {
+                return $this->inner->deserialize($data, $type, $format, $context);
+            }
+
+            public function normalize(mixed $data, ?string $format = null, array $context = []): ArrayObject
+            {
+                $normalized = $this->inner->normalize($data, $format, $context);
+
+                return new ArrayObject(is_array($normalized) ? $normalized : []);
+            }
+
+            public function supportsNormalization(mixed $data, ?string $format = null, array $context = []): bool
+            {
+                return $this->inner->supportsNormalization($data, $format, $context);
+            }
+
+            public function getSupportedTypes(?string $format): array
+            {
+                return $this->inner->getSupportedTypes($format);
+            }
+
+            public function encode(mixed $data, string $format, array $context = []): string
+            {
+                return $this->inner->encode($data, $format, $context);
+            }
+
+            public function supportsEncoding(string $format): bool
+            {
+                return $this->inner->supportsEncoding($format);
+            }
+        };
+
+        $json = (new QualitySerializer($arrayObjectSerializer))
+            ->serializeSnapshot(new QualitySnapshot(extra: ['future' => 123]));
+        $decoded = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+
+        self::assertSame(['version' => 1, 'future' => 123], $decoded);
+    }
+
     public function testFallsBackToPlainSerializerInterfaceWhenNormalizerOrDenormalizerUnavailable(): void
     {
         $inner = QualitySerializer::createDefaultSerializer();

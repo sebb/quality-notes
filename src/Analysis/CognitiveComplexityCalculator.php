@@ -91,6 +91,9 @@ final readonly class CognitiveComplexityCalculator
         $score = 0;
 
         foreach ($nodes as $node) {
+            // Each sibling is an independent expression: a boolean chain ends at
+            // the array boundary (e.g. comma-separated for(;;) conditions).
+            $lastBooleanKind = null;
             $score += $this->visitValue($node, $nesting, $functionName, $isMethod, $lastBooleanKind);
         }
 

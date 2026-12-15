@@ -233,6 +233,10 @@ final readonly class CloverParser
     private function resolveRelativePath(SimpleXMLElement $fileNode, array $rootPrefixes): string
     {
         $filePath = str_replace('\\', '/', (string) $fileNode['name']);
+        if ($filePath !== '') {
+            $filePath = PathHelper::normalizePath($filePath);
+        }
+
         foreach ($rootPrefixes as $prefix) {
             if (str_starts_with($filePath, $prefix)) {
                 return substr($filePath, strlen($prefix));
