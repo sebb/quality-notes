@@ -52,7 +52,16 @@ jobs:
           clover-file: coverage.xml
           source: src
           base-branch: main
+          fail-under: '99'
           max-drop: '0'
+          max-crap: '30'
+          max-cognitive-complexity: '15'
+          max-complexity-increase: '0'
+          min-type-coverage: '100'
+          max-type-coverage-drop: '0'
+          max-mixed-types: '20'
+          max-mixed-types-increase: '2'
+          new-file-coverage-threshold: '80'
           pr-comment: 'true'
           annotations: 'true'
 
