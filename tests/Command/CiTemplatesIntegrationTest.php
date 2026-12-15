@@ -78,10 +78,103 @@ final class CiTemplatesIntegrationTest extends TestCase
         self::assertStringContainsString('if [ -n "$CLOVER_ROOT" ]; then', $actionYml);
         self::assertMatchesRegularExpression('/^\s+psalm-baseline:\n\s+description:.*\n\s+required: false\n\s+default: \'\'/m', $actionYml);
         self::assertStringContainsString('PSALM_BASELINE_INPUT: ${{ inputs.psalm-baseline }}', $actionYml);
-        self::assertStringContainsString('ARGS+=(--psalm-baseline="$baseline_path")', $actionYml);
+        self::assertStringContainsString('append_split_options --psalm-baseline "${PSALM_BASELINE_INPUT:-}"', $actionYml);
         self::assertMatchesRegularExpression('/^\s+deptrac-baseline:\n\s+description:.*\n\s+required: false\n\s+default: \'\'/m', $actionYml);
         self::assertStringContainsString('DEPTRAC_BASELINE_INPUT: ${{ inputs.deptrac-baseline }}', $actionYml);
-        self::assertStringContainsString('ARGS+=(--deptrac-baseline="$baseline_path")', $actionYml);
+        self::assertStringContainsString('append_split_options --deptrac-baseline "${DEPTRAC_BASELINE_INPUT:-}"', $actionYml);
+        self::assertMatchesRegularExpression('/^\s+markdown-out:\n\s+description:.*\n\s+required: false\n\s+default: \'\'/m', $actionYml);
+        self::assertStringContainsString('MARKDOWN_OUT: ${{ inputs.markdown-out }}', $actionYml);
+        self::assertStringContainsString('ARGS+=(--markdown-out="$MARKDOWN_OUT")', $actionYml);
+        self::assertStringContainsString('set -euo pipefail', $actionYml);
+
+        self::assertSame(
+            1,
+            preg_match('/id: quality-notes\n.*?run: \|\n(?P<script>(?: {8}.*(?:\n|\z)|\n)+)/s', $actionYml, $actionMatches),
+        );
+        $rawActionScript = $actionMatches['script'] ?? '';
+        self::assertNotSame('', $rawActionScript);
+        $actionScript = preg_replace('/^ {8}/m', '', $rawActionScript);
+        self::assertIsString($actionScript);
+
+        $stubActionPath = $this->git->rootDir . '/stub-action';
+        mkdir($stubActionPath . '/bin', 0o777, true);
+        $stubActionBin = <<<'SH'
+#!/bin/sh
+for arg in "$@"; do
+  printf '%s\n' "$arg"
+done
+SH;
+        file_put_contents($stubActionPath . '/bin/quality-notes', $stubActionBin);
+        chmod($stubActionPath . '/bin/quality-notes', 0o755);
+
+        mkdir($this->git->repoDir . '/app', 0o777, true);
+        file_put_contents($this->git->repoDir . '/app/Foo.php', "<?php\n");
+
+        $actionBaseEnv = [
+            'GITHUB_ACTION_PATH' => $stubActionPath,
+            'MODE' => 'compare',
+            'CLOVER_FILE' => '',
+            'CLOVER_ROOT' => '',
+            'SOURCE_INPUT' => '',
+            'PHPSTAN_BASELINE_INPUT' => '',
+            'PSALM_BASELINE_INPUT' => '',
+            'DEPTRAC_BASELINE_INPUT' => '',
+            'CONFIG_FILE' => '',
+            'BASE_BRANCH' => '',
+            'STRATEGY' => '',
+            'NOTES_REF' => '',
+            'REMOTE' => '',
+            'PUSH_NOTES' => 'false',
+            'PR_COMMENT' => 'false',
+            'GITHUB_ANNOTATIONS' => 'false',
+            'SARIF_FILE' => '',
+            'MARKDOWN_OUT' => '',
+            'FAIL_UNDER' => '',
+            'MAX_DROP' => '',
+            'MAX_COGNITIVE_COMPLEXITY' => '',
+            'MAX_COMPLEXITY_INCREASE' => '',
+            'MIN_TYPE_COVERAGE' => '',
+            'MAX_TYPE_COVERAGE_DROP' => '',
+            'MAX_MIXED_TYPES' => '',
+            'MAX_MIXED_TYPES_INCREASE' => '',
+            'MAX_DEBT' => '',
+            'MAX_DEBT_INCREASE' => '',
+            'MAX_CRAP' => '',
+            'NEW_FILE_COVERAGE_THRESHOLD' => '',
+        ];
+
+        $actionSplitProcess = new Process(['bash', '-c', $actionScript], $this->git->repoDir, [
+            'SOURCE_INPUT' => "src, lib/my dir\napp/*",
+            'PSALM_BASELINE_INPUT' => 'psalm-baseline.xml, build/psalm-extra.xml',
+            'DEPTRAC_BASELINE_INPUT' => 'deptrac.baseline.yaml',
+            'MARKDOWN_OUT' => 'quality-report.md',
+        ] + $actionBaseEnv);
+        $actionSplitProcess->mustRun();
+        self::assertSame([
+            'ci',
+            '--mode=compare',
+            '--provider=github',
+            '--source=src',
+            '--source=lib/my dir',
+            '--source=app/*',
+            '--psalm-baseline=psalm-baseline.xml',
+            '--psalm-baseline=build/psalm-extra.xml',
+            '--deptrac-baseline=deptrac.baseline.yaml',
+            '--no-push',
+            '--markdown-out=quality-report.md',
+        ], explode("\n", trim($actionSplitProcess->getOutput(), "\n")));
+
+        $actionEmptySplitProcess = new Process(['bash', '-c', $actionScript], $this->git->repoDir, [
+            'SOURCE_INPUT' => ',',
+            'PHPSTAN_BASELINE_INPUT' => " , \n ",
+        ] + $actionBaseEnv);
+        $actionEmptySplitProcess->mustRun();
+        self::assertSame([
+            'ci',
+            '--mode=compare',
+            '--provider=github',
+            '--no-push',
+        ], explode("\n", trim($actionEmptySplitProcess->getOutput(), "\n")));
 
         $this->git->commitFile('Sample.php', "<?php\nfinal class Sample {}\n", 'Add Sample');
         $this->git->runGit(['push', '-u', 'origin', 'main']);
@@ -143,7 +236,7 @@ final class CiTemplatesIntegrationTest extends TestCase
         self::assertStringContainsString("\n---\n", $template);
         self::assertStringContainsString("entrypoint: ['']", $template);
         self::assertStringContainsString("GIT_DEPTH: '0'", $template);
-        self::assertStringContainsString("when: always\n    reports:\n      codequality: \$[[ inputs.gitlab_codequality ]]", $template);
+        self::assertStringContainsString("when: always\n    reports:\n      codequality: \$QN_GITLAB_CODEQUALITY", $template);
 
         $emptyDefaultInputs = [
             'clover_file',
@@ -340,6 +433,42 @@ SH;
 
         self::assertFileExists($this->git->repoDir . '/reports/gl-code-quality-report.json');
         self::assertSame("[]\n", file_get_contents($this->git->repoDir . '/reports/gl-code-quality-report.json'));
+
+        // 4. Empty gitlab_codequality omits --gitlab-codequality and writes no placeholder file
+        self::assertSame([
+            'ci',
+            '--mode=compare',
+            '--provider=gitlab',
+            '--no-push',
+        ], $this->runPosixTemplateScript($script, $baseEnv + [
+            'QN_MODE' => 'compare',
+            'QN_CLOVER_FILE' => '',
+            'QN_CLOVER_ROOT' => '',
+            'QN_SOURCE' => '',
+            'QN_PHPSTAN_BASELINE' => '',
+            'QN_PSALM_BASELINE' => '',
+            'QN_DEPTRAC_BASELINE' => '',
+            'QN_CONFIG' => '',
+            'QN_BASE_BRANCH' => '',
+            'QN_STRATEGY' => '',
+            'QN_FAIL_UNDER' => '',
+            'QN_MAX_DROP' => '',
+            'QN_MAX_COGNITIVE_COMPLEXITY' => '',
+            'QN_MAX_COMPLEXITY_INCREASE' => '',
+            'QN_MIN_TYPE_COVERAGE' => '',
+            'QN_MAX_TYPE_COVERAGE_DROP' => '',
+            'QN_MAX_DEBT' => '',
+            'QN_MAX_DEBT_INCREASE' => '',
+            'QN_MAX_CRAP' => '',
+            'QN_NEW_FILE_COVERAGE_THRESHOLD' => '',
+            'QN_REF' => '',
+            'QN_REMOTE' => '',
+            'QN_PUSH' => 'false',
+            'QN_MR_COMMENT' => 'false',
+            'QN_GITLAB_CODEQUALITY' => '',
+            'QN_MARKDOWN_OUT' => '',
+        ]));
+        self::assertFileDoesNotExist($this->git->repoDir . '/gl-code-quality-report.json');
     }
 
     /**
