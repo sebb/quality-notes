@@ -139,8 +139,7 @@ final readonly class GitHubAnnotationsFormatter
 
     private static function isFilePathKey(string $itemKey, string $normalizedPath): bool
     {
-        return !str_contains($itemKey, '\\')
-            && CodeQualityFindingCollector::normalizeRepositoryPath($itemKey) === $normalizedPath;
+        return CodeQualityFindingCollector::normalizeRepositoryPath($itemKey) === $normalizedPath;
     }
 
     private function hasBaseline(QualityDiff $diff): bool

@@ -18,13 +18,4 @@ enum SortTier: int
     {
         return $this->value <=> $other->value;
     }
-
-    /**
-     * @param array{self, list<int|float|string>} $a
-     * @param array{self, list<int|float|string>} $b
-     */
-    public static function compareKeys(array $a, array $b): int
-    {
-        return $a[0]->compareTo($b[0]) ?: ($a[1] <=> $b[1]);
-    }
 }

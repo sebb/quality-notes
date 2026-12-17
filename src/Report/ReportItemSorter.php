@@ -23,10 +23,8 @@ final readonly class ReportItemSorter
 
         usort(
             $sorted,
-            fn (ItemDiff $a, ItemDiff $b): int => SortTier::compareKeys(
-                $this->coverageSortKey($a, $newFileCoverageThreshold),
-                $this->coverageSortKey($b, $newFileCoverageThreshold),
-            ),
+            fn (ItemDiff $a, ItemDiff $b): int => $this->coverageSortKey($a, $newFileCoverageThreshold)
+                ->compareTo($this->coverageSortKey($b, $newFileCoverageThreshold)),
         );
 
         return $sorted;
@@ -43,10 +41,8 @@ final readonly class ReportItemSorter
 
         usort(
             $sorted,
-            fn (ComplexityItemDiff $a, ComplexityItemDiff $b): int => SortTier::compareKeys(
-                $this->complexitySortKey($a),
-                $this->complexitySortKey($b),
-            ),
+            fn (ComplexityItemDiff $a, ComplexityItemDiff $b): int => $this->complexitySortKey($a)
+                ->compareTo($this->complexitySortKey($b)),
         );
 
         return $sorted;
@@ -63,10 +59,8 @@ final readonly class ReportItemSorter
 
         usort(
             $sorted,
-            fn (TypeCoverageItemDiff $a, TypeCoverageItemDiff $b): int => SortTier::compareKeys(
-                $this->typeSortKey($a),
-                $this->typeSortKey($b),
-            ),
+            fn (TypeCoverageItemDiff $a, TypeCoverageItemDiff $b): int => $this->typeSortKey($a)
+                ->compareTo($this->typeSortKey($b)),
         );
 
         return $sorted;
@@ -89,79 +83,64 @@ final readonly class ReportItemSorter
         return $sorted;
     }
 
-    /**
-     * @return array{SortTier, list<int|float|string>}
-     */
-    private function coverageSortKey(ItemDiff $item, float $newFileCoverageThreshold): array
+    private function coverageSortKey(ItemDiff $item, float $newFileCoverageThreshold): SortKey
     {
         return match ($item->type) {
             ItemChangeType::Added => $item->isNewWithLowCoverage($newFileCoverageThreshold)
-                ? [SortTier::NewLowCoverage, [$item->current->percentage ?? 0.0, $item->name]]
-                : [SortTier::Added, [$item->name]],
-            ItemChangeType::Removed => [SortTier::Removed, [$item->name]],
+                ? new SortKey(SortTier::NewLowCoverage, [$item->current->percentage ?? 0.0, $item->name])
+                : new SortKey(SortTier::Added, [$item->name]),
+            ItemChangeType::Removed => new SortKey(SortTier::Removed, [$item->name]),
             ItemChangeType::Modified => match (true) {
-                $item->percentageDelta < 0.0 => [SortTier::Regression, [$item->percentageDelta, $item->name]],
-                $item->percentageDelta > 0.0 => [SortTier::Improvement, [-$item->percentageDelta, $item->name]],
-                default => [SortTier::Neutral, [$item->name]],
+                $item->percentageDelta < 0.0 => new SortKey(SortTier::Regression, [$item->percentageDelta, $item->name]),
+                $item->percentageDelta > 0.0 => new SortKey(SortTier::Improvement, [-$item->percentageDelta, $item->name]),
+                default => new SortKey(SortTier::Neutral, [$item->name]),
             },
         };
     }
 
-    /**
-     * @return array{SortTier, list<int|float|string>}
-     */
-    private function complexitySortKey(ComplexityItemDiff $item): array
+    private function complexitySortKey(ComplexityItemDiff $item): SortKey
     {
         return match ($item->type) {
-            ItemChangeType::Added => [SortTier::Added, [-($item->current?->cognitive->max ?? 0), $item->name]],
-            ItemChangeType::Removed => [SortTier::Removed, [$item->name]],
+            ItemChangeType::Added => new SortKey(SortTier::Added, [-($item->current?->cognitive->max ?? 0), $item->name]),
+            ItemChangeType::Removed => new SortKey(SortTier::Removed, [$item->name]),
             ItemChangeType::Modified => $this->modifiedComplexitySortKey($item),
         };
     }
 
-    /**
-     * @return array{SortTier, list<int|float|string>}
-     */
-    private function modifiedComplexitySortKey(ComplexityItemDiff $item): array
+    private function modifiedComplexitySortKey(ComplexityItemDiff $item): SortKey
     {
         if ($item->cognitiveMaxDelta > 0 || $item->cyclomaticMaxDelta > 0) {
-            return [SortTier::Regression, [-max($item->cognitiveMaxDelta, $item->cyclomaticMaxDelta, 0), $item->name]];
+            return new SortKey(SortTier::Regression, [-max($item->cognitiveMaxDelta, $item->cyclomaticMaxDelta, 0), $item->name]);
         }
 
         if ($item->cognitiveMaxDelta < 0 || $item->cyclomaticMaxDelta < 0) {
-            return [SortTier::Improvement, [min($item->cognitiveMaxDelta, $item->cyclomaticMaxDelta, 0), $item->name]];
+            return new SortKey(SortTier::Improvement, [min($item->cognitiveMaxDelta, $item->cyclomaticMaxDelta, 0), $item->name]);
         }
 
-        return [SortTier::Neutral, [$item->name]];
+        return new SortKey(SortTier::Neutral, [$item->name]);
     }
 
-    /**
-     * @return array{SortTier, list<int|float|string>}
-     */
-    private function typeSortKey(TypeCoverageItemDiff $item): array
+    private function typeSortKey(TypeCoverageItemDiff $item): SortKey
     {
         return match ($item->type) {
-            ItemChangeType::Added => [SortTier::Added, [$item->name]],
-            ItemChangeType::Removed => [SortTier::Removed, [$item->name]],
+            ItemChangeType::Added => new SortKey(SortTier::Added, [$item->name]),
+            ItemChangeType::Removed => new SortKey(SortTier::Removed, [$item->name]),
             ItemChangeType::Modified => $this->modifiedTypeSortKey($item),
         };
     }
 
-    /**
-     * @return array{SortTier, list<int|float|string>}
-     */
-    private function modifiedTypeSortKey(TypeCoverageItemDiff $item): array
+    private function modifiedTypeSortKey(TypeCoverageItemDiff $item): SortKey
     {
         $mixedDelta = $item->mixedDelta ?? 0;
 
         if ($item->percentageDelta < 0.0 || $mixedDelta > 0) {
-            return [SortTier::Regression, [min(0.0, $item->percentageDelta), -max(0, $mixedDelta), $item->name]];
+            return new SortKey(SortTier::Regression, [min(0.0, $item->percentageDelta), -max(0, $mixedDelta), $item->name]);
         }
 
         if ($item->percentageDelta > 0.0 || $mixedDelta < 0) {
-            return [SortTier::Improvement, [-max(0.0, $item->percentageDelta), min(0, $mixedDelta), $item->name]];
+            return new SortKey(SortTier::Improvement, [-max(0.0, $item->percentageDelta), min(0, $mixedDelta), $item->name]);
         }
 
-        return [SortTier::Neutral, [$item->name]];
+        return new SortKey(SortTier::Neutral, [$item->name]);
     }
 }

@@ -1429,26 +1429,40 @@ MD;
         self::assertSame('<fg=gray>0</>', $helper->formatColoredIntDelta(0));
         self::assertSame('<fg=gray>0</>', $helper->formatColoredIntDelta(0, lowerIsBetter: true));
 
+        $baseCov = new CoverageSummary(
+            new ItemMetrics(20, 18),
+            ['App\\Cov<info>' => new ItemMetrics(10, 9)],
+        );
+        $currCov = new CoverageSummary(
+            new ItemMetrics(20, 17),
+            ['App\\Cov<info>' => new ItemMetrics(10, 8)],
+        );
+
         $proj = new ComplexityProjectMetrics(3, 3, 6, 60, new ComplexityDistribution(12, 2.0, 5), new ComplexityDistribution(12, 2.0, 5));
         $baseComp = new ComplexitySummary($proj, [
             'App\\CycTotOnly' => new ComplexityItemMetrics(1, 10, new ComplexityDistribution(3, 3.0, 3), new ComplexityDistribution(3, 3.0, 3)),
-            'App\\MixedMax' => new ComplexityItemMetrics(2, 20, new ComplexityDistribution(10, 5.0, 6), new ComplexityDistribution(10, 5.0, 7)),
+            'App\\MixedMax<fg=red>' => new ComplexityItemMetrics(2, 20, new ComplexityDistribution(10, 5.0, 6), new ComplexityDistribution(10, 5.0, 7)),
             'App\\CogTotOnly' => new ComplexityItemMetrics(1, 10, new ComplexityDistribution(4, 4.0, 4), new ComplexityDistribution(4, 4.0, 4)),
         ]);
         $currComp = new ComplexitySummary($proj, [
             'App\\CycTotOnly' => new ComplexityItemMetrics(2, 15, new ComplexityDistribution(6, 3.0, 3), new ComplexityDistribution(3, 1.5, 3)),
-            'App\\MixedMax' => new ComplexityItemMetrics(2, 20, new ComplexityDistribution(11, 5.5, 7), new ComplexityDistribution(8, 4.0, 5)),
+            'App\\MixedMax<fg=red>' => new ComplexityItemMetrics(2, 20, new ComplexityDistribution(11, 5.5, 7), new ComplexityDistribution(8, 4.0, 5)),
             'App\\CogTotOnly' => new ComplexityItemMetrics(2, 15, new ComplexityDistribution(4, 2.0, 4), new ComplexityDistribution(8, 4.0, 4)),
         ]);
 
+        $baseTypes = $this->createMixedTypeSummary(4, 4, 0, ['App\\Type<info>' => new TypeBucket(4, 4)]);
+        $currTypes = $this->createMixedTypeSummary(2, 4, 0, ['App\\Type<info>' => new TypeBucket(2, 4)]);
+
         $debtDiff = (new DebtDiffer())->diff(
-            new DebtSummary(tools: ['phpstan<tag>' => new ToolDebtSummary(total: 1, items: ['src/<bad>.php' => 1])]),
-            new DebtSummary(tools: ['phpstan<tag>' => new ToolDebtSummary(total: 0, items: [])]),
+            new DebtSummary(tools: ['phpstan<info>' => new ToolDebtSummary(total: 1, items: ['src/<fg=red>.php' => 1])]),
+            new DebtSummary(tools: ['phpstan<info>' => new ToolDebtSummary(total: 0, items: [])]),
             'abc1234',
         );
 
         $diff = new QualityDiff(
+            coverage: (new CoverageDiffer())->diff($currCov, $baseCov, 'abc1234'),
             complexity: (new ComplexityDiffer())->diff($currComp, $baseComp, 'abc1234'),
+            types: (new TypeCoverageDiffer())->diff($currTypes, $baseTypes, 'abc1234'),
             debt: $debtDiff,
         );
 
@@ -1456,42 +1470,53 @@ MD;
         $this->createConsoleFormatter()->render($diff, $decorated);
         $ansi = $decorated->fetch();
 
-        // Mixed-sign max renders red CHANGED and both -2 and cyc +1
+        // Mixed-sign max renders red CHANGED and exact green -2 + red cyc +1
         self::assertStringContainsString("\e[31mCHANGED\e[39m", $ansi);
-        self::assertStringContainsString('cyc ', $ansi);
+        self::assertStringContainsString("\e[32m-2\e[39m, cyc \e[31m+1\e[39m", $ansi);
         // Total-only deltas render gray UNCHANGED and gray tot +4 / cyc tot +3
         self::assertStringContainsString("\e[90mUNCHANGED\e[39m", $ansi);
         self::assertStringContainsString("\e[90mcyc tot +3\e[39m", $ansi);
         self::assertStringContainsString("\e[90mtot +4\e[39m", $ansi);
-        // Dynamic tool & item names with <tag> are escaped and rendered literally
-        self::assertStringContainsString('phpstan<tag>: 1', $ansi);
-        self::assertStringContainsString('src/<bad>.php', $ansi);
+        // Recognized Symfony Console tags (<info>, <fg=red>) in dynamic names are escaped and rendered literally
+        self::assertStringContainsString('App\\Cov<info>', $ansi);
+        self::assertStringContainsString('App\\MixedMax<fg=red>', $ansi);
+        self::assertStringContainsString('App\\Type<info>', $ansi);
+        self::assertStringContainsString('phpstan<info>: 1', $ansi);
+        self::assertStringContainsString('src/<fg=red>.php', $ansi);
     }
 
     public function testConsoleFormatterSortsComplexityAndTypesTables(): void
     {
-        $projComp = new ComplexityProjectMetrics(5, 5, 5, 50, new ComplexityDistribution(10, 2.0, 5), new ComplexityDistribution(10, 2.0, 5));
+        $projComp = new ComplexityProjectMetrics(7, 7, 7, 70, new ComplexityDistribution(14, 2.0, 5), new ComplexityDistribution(14, 2.0, 5));
         $baseComp = new ComplexitySummary($projComp, [
             'App\\ZRemoved' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(2, 2.0, 2), new ComplexityDistribution(2, 2.0, 2)),
             'App\\ANeutralTot' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(2, 2.0, 2), new ComplexityDistribution(2, 2.0, 2)),
             'App\\BImproved' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(2, 2.0, 2), new ComplexityDistribution(5, 5.0, 5)),
-            'App\\CWorse' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(2, 2.0, 2), new ComplexityDistribution(2, 2.0, 2)),
+            'App\\CWorseTieB' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(2, 2.0, 2), new ComplexityDistribution(2, 2.0, 2)),
+            'App\\CWorseTieA' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(2, 2.0, 2), new ComplexityDistribution(2, 2.0, 2)),
+            'App\\CWorseBig' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(2, 2.0, 2), new ComplexityDistribution(2, 2.0, 2)),
         ]);
         $currComp = new ComplexitySummary($projComp, [
             'App\\ANeutralTot' => new ComplexityItemMetrics(2, 8, new ComplexityDistribution(4, 2.0, 2), new ComplexityDistribution(4, 2.0, 2)),
             'App\\BImproved' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(2, 2.0, 2), new ComplexityDistribution(2, 2.0, 2)),
-            'App\\CWorse' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(2, 2.0, 2), new ComplexityDistribution(4, 4.0, 4)),
+            'App\\CWorseTieB' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(2, 2.0, 2), new ComplexityDistribution(4, 4.0, 4)),
+            'App\\CWorseTieA' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(2, 2.0, 2), new ComplexityDistribution(4, 4.0, 4)),
+            'App\\CWorseBig' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(2, 2.0, 2), new ComplexityDistribution(6, 6.0, 6)),
             'App\\DAdded' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(3, 3.0, 3), new ComplexityDistribution(3, 3.0, 3)),
         ]);
 
-        $baseTypes = $this->createMixedTypeSummary(10, 12, 1, [
+        $baseTypes = $this->createMixedTypeSummary(18, 20, 1, [
             'App\\TRemoved' => new TypeBucket(2, 2),
             'App\\TBetter' => new TypeBucket(2, 4),
-            'App\\TWorse' => new TypeBucket(4, 4),
+            'App\\TWorseTieB' => new TypeBucket(4, 4),
+            'App\\TWorseTieA' => new TypeBucket(4, 4),
+            'App\\TWorseBig' => new TypeBucket(4, 4),
         ]);
-        $currTypes = $this->createMixedTypeSummary(10, 12, 1, [
+        $currTypes = $this->createMixedTypeSummary(18, 20, 1, [
             'App\\TBetter' => new TypeBucket(4, 4),
-            'App\\TWorse' => new TypeBucket(2, 4),
+            'App\\TWorseTieB' => new TypeBucket(3, 4),
+            'App\\TWorseTieA' => new TypeBucket(3, 4),
+            'App\\TWorseBig' => new TypeBucket(1, 4),
             'App\\TAdded' => new TypeBucket(2, 2),
         ]);
 
@@ -1504,8 +1529,8 @@ MD;
         $this->createConsoleFormatter()->render($diff, $out);
         $text = $out->fetch();
 
-        // Complexity order: CWorse -> DAdded -> BImproved -> ANeutralTot -> ZRemoved
-        $compOrder = ['App\\CWorse', 'App\\DAdded', 'App\\BImproved', 'App\\ANeutralTot', 'App\\ZRemoved'];
+        // Complexity order: CWorseBig (+4) -> CWorseTieA (+2) -> CWorseTieB (+2) -> DAdded -> BImproved -> ANeutralTot -> ZRemoved
+        $compOrder = ['App\\CWorseBig', 'App\\CWorseTieA', 'App\\CWorseTieB', 'App\\DAdded', 'App\\BImproved', 'App\\ANeutralTot', 'App\\ZRemoved'];
         $prev = -1;
         foreach ($compOrder as $name) {
             $pos = strpos($text, $name);
@@ -1514,8 +1539,8 @@ MD;
             $prev = $pos;
         }
 
-        // Types order: TWorse -> TAdded -> TBetter -> TRemoved
-        $typeOrder = ['App\\TWorse', 'App\\TAdded', 'App\\TBetter', 'App\\TRemoved'];
+        // Types order: TWorseBig (-75%) -> TWorseTieA (-25%) -> TWorseTieB (-25%) -> TAdded -> TBetter -> TRemoved
+        $typeOrder = ['App\\TWorseBig', 'App\\TWorseTieA', 'App\\TWorseTieB', 'App\\TAdded', 'App\\TBetter', 'App\\TRemoved'];
         $prev = -1;
         foreach ($typeOrder as $name) {
             $pos = strpos($text, $name);
@@ -1535,7 +1560,7 @@ MD;
             'App\\MixedLow',
             typesDiff: new TypeCoverageItemDiff('App\\MixedLow', ItemChangeType::Modified, new TypeBucket(4, 4, mixed: 0), new TypeBucket(4, 4, mixed: 1)),
         );
-        self::assertSame(SortTier::Regression, $rowMixedRegressHigh->sortKey()[0]);
+        self::assertSame(SortTier::Regression, $rowMixedRegressHigh->sortKey()->tier);
         self::assertLessThan(0, $rowMixedRegressHigh->compareTo($rowMixedRegressLow));
 
         $rowMixedImproveHigh = new UnifiedItemRow(
@@ -1546,7 +1571,7 @@ MD;
             'App\\MixedImproveLow',
             typesDiff: new TypeCoverageItemDiff('App\\MixedImproveLow', ItemChangeType::Modified, new TypeBucket(4, 4, mixed: 1), new TypeBucket(4, 4, mixed: 0)),
         );
-        self::assertSame(SortTier::Improvement, $rowMixedImproveHigh->sortKey()[0]);
+        self::assertSame(SortTier::Improvement, $rowMixedImproveHigh->sortKey()->tier);
         self::assertLessThan(0, $rowMixedImproveHigh->compareTo($rowMixedImproveLow));
 
         $addedWithExistingDebt = new UnifiedItemRow(

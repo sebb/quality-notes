@@ -375,6 +375,47 @@ final class GitHubAnnotationsFormatterTest extends TestCase
         self::assertStringNotContainsString('App\ClassB::untouchedMethod()', $joined);
     }
 
+    public function testBaselineScopingMatchesWindowsBackslashFileLevelDebtKeys(): void
+    {
+        $baseDebt = new DebtSummary(tools: [
+            'phpstan' => new ToolDebtSummary(total: 2, items: [
+                'src\\Changed.php' => 1,
+                '.\\src\\Changed2.php' => 1,
+            ]),
+        ]);
+        $currDebt = new DebtSummary(tools: [
+            'phpstan' => new ToolDebtSummary(total: 5, items: [
+                'src\\Changed.php' => 3,
+                '.\\src\\Changed2.php' => 2,
+            ]),
+        ]);
+
+        $diff = new QualityDiff(
+            complexity: new ComplexityDiff(current: new ComplexitySummary(
+                new ComplexityProjectMetrics(3, 3, 3, 30, new ComplexityDistribution(3, 1.0, 1), new ComplexityDistribution(60, 20.0, 20, 3)),
+            )),
+            debt: (new DebtDiffer())->diff($currDebt, $baseDebt, 'abc1234'),
+            metadata: new SourceMetadata(
+                itemLocations: [
+                    'src\\Changed.php' => new ItemLocation('src/Changed.php', 1),
+                    '.\\src\\Changed2.php' => new ItemLocation('.\\src\\Changed2.php', 1),
+                ],
+                cognitiveHotspots: [
+                    new MethodHotspot('App\Changed', 'fn', 'src/Changed.php', 10, 20.0),
+                    new MethodHotspot('App\Changed2', 'fn', 'src/Changed2.php', 10, 20.0),
+                    new MethodHotspot('App\Untouched', 'fn', 'src/Untouched.php', 10, 20.0),
+                ],
+            ),
+        );
+
+        $report = $this->createFormatter()->format($diff);
+        $joined = implode("\n", $report->lines);
+
+        self::assertStringContainsString('App\Changed::fn()', $joined);
+        self::assertStringContainsString('App\Changed2::fn()', $joined);
+        self::assertStringNotContainsString('App\Untouched::fn()', $joined);
+    }
+
     private function createFormatter(): GitHubAnnotationsFormatter
     {
         return new GitHubAnnotationsFormatter(new CodeQualityFindingCollector());

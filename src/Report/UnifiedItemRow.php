@@ -137,16 +137,10 @@ final readonly class UnifiedItemRow
 
     public function compareTo(self $other, float $newFileCoverageThreshold = 0.0): int
     {
-        return SortTier::compareKeys(
-            $this->sortKey($newFileCoverageThreshold),
-            $other->sortKey($newFileCoverageThreshold),
-        );
+        return $this->sortKey($newFileCoverageThreshold)->compareTo($other->sortKey($newFileCoverageThreshold));
     }
 
-    /**
-     * @return array{SortTier, list<int|float|string>}
-     */
-    public function sortKey(float $newFileCoverageThreshold = 0.0): array
+    public function sortKey(float $newFileCoverageThreshold = 0.0): SortKey
     {
         $regressions = $this->regressionCount();
         $covDelta = $this->modifiedCoverageDelta();
@@ -156,7 +150,7 @@ final readonly class UnifiedItemRow
         $debtDelta = $this->debtDelta();
 
         if ($regressions > 0) {
-            return [
+            return new SortKey(
                 SortTier::Regression,
                 [
                     -$regressions,
@@ -168,19 +162,19 @@ final readonly class UnifiedItemRow
                     -max(0, $debtDelta),
                     $this->name,
                 ],
-            ];
+            );
         }
 
         if ($this->coverageDiff?->isNewWithLowCoverage($newFileCoverageThreshold) === true) {
-            return [SortTier::NewLowCoverage, [$this->currentCoverage->percentage ?? 0.0, $this->name]];
+            return new SortKey(SortTier::NewLowCoverage, [$this->currentCoverage->percentage ?? 0.0, $this->name]);
         }
 
         if ($this->isAdded()) {
-            return [SortTier::Added, [-($this->currentComplexity?->cognitive->max ?? 0), $this->name]];
+            return new SortKey(SortTier::Added, [-($this->currentComplexity?->cognitive->max ?? 0), $this->name]);
         }
 
         if ($this->hasImprovement()) {
-            return [
+            return new SortKey(
                 SortTier::Improvement,
                 [
                     -max(0.0, $covDelta),
@@ -191,18 +185,18 @@ final readonly class UnifiedItemRow
                     min(0, $debtDelta),
                     $this->name,
                 ],
-            ];
+            );
         }
 
         if ($this->isRemovedEverywhere()) {
-            return [SortTier::RemovedEverywhere, [$this->name]];
+            return new SortKey(SortTier::RemovedEverywhere, [$this->name]);
         }
 
         if ($this->isRemoved()) {
-            return [SortTier::Removed, [$this->name]];
+            return new SortKey(SortTier::Removed, [$this->name]);
         }
 
-        return [SortTier::Neutral, [$this->name]];
+        return new SortKey(SortTier::Neutral, [$this->name]);
     }
 
     private function modifiedCoverageDelta(): float
