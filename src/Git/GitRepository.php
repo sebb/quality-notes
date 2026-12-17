@@ -233,12 +233,7 @@ final readonly class GitRepository
         $offset = 0;
         $length = strlen($raw);
 
-        while ($offset < $length) {
-            $newlinePos = strpos($raw, "\n", $offset);
-            if ($newlinePos === false) {
-                break;
-            }
-
+        while ($offset < $length && ($newlinePos = strpos($raw, "\n", $offset)) !== false) {
             $header = substr($raw, $offset, $newlinePos - $offset);
             $offset = $newlinePos + 1;
             $parts = explode(' ', $header);
