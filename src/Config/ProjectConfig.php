@@ -145,22 +145,32 @@ final readonly class ProjectConfig
     public function resolveGates(QualityGates $cliGates): QualityGates
     {
         return new QualityGates(
-            failUnder: $cliGates->failUnder ?? $this->gates->failUnder,
-            maxDrop: $cliGates->maxDrop ?? $this->gates->maxDrop,
-            maxCrap: $cliGates->maxCrap ?? $this->gates->maxCrap,
-            maxCrapIncrease: $cliGates->maxCrapIncrease ?? $this->gates->maxCrapIncrease,
-            maxCognitiveComplexity: $cliGates->maxCognitiveComplexity ?? $this->gates->maxCognitiveComplexity,
-            maxComplexityIncrease: $cliGates->maxComplexityIncrease ?? $this->gates->maxComplexityIncrease,
-            maxCyclomaticComplexity: $cliGates->maxCyclomaticComplexity ?? $this->gates->maxCyclomaticComplexity,
-            maxCyclomaticIncrease: $cliGates->maxCyclomaticIncrease ?? $this->gates->maxCyclomaticIncrease,
-            minTypeCoverage: $cliGates->minTypeCoverage ?? $this->gates->minTypeCoverage,
-            maxTypeCoverageDrop: $cliGates->maxTypeCoverageDrop ?? $this->gates->maxTypeCoverageDrop,
-            newFileCoverageThreshold: $cliGates->newFileCoverageThreshold ?? $this->gates->newFileCoverageThreshold,
-            maxMixedTypes: $cliGates->maxMixedTypes ?? $this->gates->maxMixedTypes,
-            maxMixedTypesIncrease: $cliGates->maxMixedTypesIncrease ?? $this->gates->maxMixedTypesIncrease,
-            maxDebt: $cliGates->maxDebt ?? $this->gates->maxDebt,
-            maxDebtIncrease: $cliGates->maxDebtIncrease ?? $this->gates->maxDebtIncrease,
+            failUnder: $this->resolveFloat($cliGates->failUnder, $this->gates->failUnder),
+            maxDrop: $this->resolveFloat($cliGates->maxDrop, $this->gates->maxDrop),
+            maxCrap: $this->resolveFloat($cliGates->maxCrap, $this->gates->maxCrap),
+            maxCrapIncrease: $this->resolveFloat($cliGates->maxCrapIncrease, $this->gates->maxCrapIncrease),
+            maxCognitiveComplexity: $this->resolveInt($cliGates->maxCognitiveComplexity, $this->gates->maxCognitiveComplexity),
+            maxComplexityIncrease: $this->resolveInt($cliGates->maxComplexityIncrease, $this->gates->maxComplexityIncrease),
+            maxCyclomaticComplexity: $this->resolveInt($cliGates->maxCyclomaticComplexity, $this->gates->maxCyclomaticComplexity),
+            maxCyclomaticIncrease: $this->resolveInt($cliGates->maxCyclomaticIncrease, $this->gates->maxCyclomaticIncrease),
+            minTypeCoverage: $this->resolveFloat($cliGates->minTypeCoverage, $this->gates->minTypeCoverage),
+            maxTypeCoverageDrop: $this->resolveFloat($cliGates->maxTypeCoverageDrop, $this->gates->maxTypeCoverageDrop),
+            newFileCoverageThreshold: $this->resolveFloat($cliGates->newFileCoverageThreshold, $this->gates->newFileCoverageThreshold),
+            maxMixedTypes: $this->resolveInt($cliGates->maxMixedTypes, $this->gates->maxMixedTypes),
+            maxMixedTypesIncrease: $this->resolveInt($cliGates->maxMixedTypesIncrease, $this->gates->maxMixedTypesIncrease),
+            maxDebt: $this->resolveInt($cliGates->maxDebt, $this->gates->maxDebt),
+            maxDebtIncrease: $this->resolveInt($cliGates->maxDebtIncrease, $this->gates->maxDebtIncrease),
         );
+    }
+
+    private function resolveFloat(?float $cli, ?float $config): ?float
+    {
+        return $cli ?? $config;
+    }
+
+    private function resolveInt(?int $cli, ?int $config): ?int
+    {
+        return $cli ?? $config;
     }
 
     private function resolveRelativeToBase(?string $path): ?string

@@ -300,68 +300,82 @@ final readonly class ProjectConfigLoader
         $this->assertAllowedKeys($vars, self::ALLOWED_GATE_KEYS, $configPath, 'gates');
 
         return new QualityGates(
-            failUnder: $this->parsePercentage($vars['failUnder'] ?? null, 'gates.failUnder', $configPath),
-            maxDrop: $this->parsePercentage($vars['maxDrop'] ?? null, 'gates.maxDrop', $configPath),
-            maxCrap: $this->parseNonNegativeFloat($vars['maxCrap'] ?? null, 'gates.maxCrap', $configPath),
-            maxCrapIncrease: $this->parseNonNegativeFloat($vars['maxCrapIncrease'] ?? null, 'gates.maxCrapIncrease', $configPath),
-            maxCognitiveComplexity: $this->parseNonNegativeInt($vars['maxCognitiveComplexity'] ?? null, 'gates.maxCognitiveComplexity', $configPath),
-            maxComplexityIncrease: $this->parseNonNegativeInt($vars['maxComplexityIncrease'] ?? null, 'gates.maxComplexityIncrease', $configPath),
-            maxCyclomaticComplexity: $this->parseNonNegativeInt($vars['maxCyclomaticComplexity'] ?? null, 'gates.maxCyclomaticComplexity', $configPath),
-            maxCyclomaticIncrease: $this->parseNonNegativeInt($vars['maxCyclomaticIncrease'] ?? null, 'gates.maxCyclomaticIncrease', $configPath),
-            minTypeCoverage: $this->parsePercentage($vars['minTypeCoverage'] ?? null, 'gates.minTypeCoverage', $configPath),
-            maxTypeCoverageDrop: $this->parsePercentage($vars['maxTypeCoverageDrop'] ?? null, 'gates.maxTypeCoverageDrop', $configPath),
-            newFileCoverageThreshold: $this->parsePercentage($vars['newFileCoverageThreshold'] ?? null, 'gates.newFileCoverageThreshold', $configPath),
-            maxMixedTypes: $this->parseNonNegativeInt($vars['maxMixedTypes'] ?? null, 'gates.maxMixedTypes', $configPath),
-            maxMixedTypesIncrease: $this->parseNonNegativeInt($vars['maxMixedTypesIncrease'] ?? null, 'gates.maxMixedTypesIncrease', $configPath),
-            maxDebt: $this->parseNonNegativeInt($vars['maxDebt'] ?? null, 'gates.maxDebt', $configPath),
-            maxDebtIncrease: $this->parseNonNegativeInt($vars['maxDebtIncrease'] ?? null, 'gates.maxDebtIncrease', $configPath),
+            failUnder: $this->parsePercentage($vars, 'failUnder', $configPath),
+            maxDrop: $this->parsePercentage($vars, 'maxDrop', $configPath),
+            maxCrap: $this->parseNonNegativeFloat($vars, 'maxCrap', $configPath),
+            maxCrapIncrease: $this->parseNonNegativeFloat($vars, 'maxCrapIncrease', $configPath),
+            maxCognitiveComplexity: $this->parseNonNegativeInt($vars, 'maxCognitiveComplexity', $configPath),
+            maxComplexityIncrease: $this->parseNonNegativeInt($vars, 'maxComplexityIncrease', $configPath),
+            maxCyclomaticComplexity: $this->parseNonNegativeInt($vars, 'maxCyclomaticComplexity', $configPath),
+            maxCyclomaticIncrease: $this->parseNonNegativeInt($vars, 'maxCyclomaticIncrease', $configPath),
+            minTypeCoverage: $this->parsePercentage($vars, 'minTypeCoverage', $configPath),
+            maxTypeCoverageDrop: $this->parsePercentage($vars, 'maxTypeCoverageDrop', $configPath),
+            newFileCoverageThreshold: $this->parsePercentage($vars, 'newFileCoverageThreshold', $configPath),
+            maxMixedTypes: $this->parseNonNegativeInt($vars, 'maxMixedTypes', $configPath),
+            maxMixedTypesIncrease: $this->parseNonNegativeInt($vars, 'maxMixedTypesIncrease', $configPath),
+            maxDebt: $this->parseNonNegativeInt($vars, 'maxDebt', $configPath),
+            maxDebtIncrease: $this->parseNonNegativeInt($vars, 'maxDebtIncrease', $configPath),
         );
     }
 
-    private function parsePercentage(mixed $value, string $key, string $configPath): ?float
+    /**
+     * @param array<int|string, mixed> $vars
+     */
+    private function parsePercentage(array $vars, string $key, string $configPath): ?float
     {
+        $value = $vars[$key] ?? null;
         if ($value === null) {
             return null;
         }
 
+        $qualifiedKey = 'gates.' . $key;
         if (!is_int($value) && !is_float($value)) {
-            throw new InvalidArgumentException(sprintf('Configuration key "%s" in "%s" must be a number between 0 and 100.', $key, $configPath));
+            throw new InvalidArgumentException(sprintf('Configuration key "%s" in "%s" must be a number between 0 and 100.', $qualifiedKey, $configPath));
         }
 
         $float = (float) $value;
         if ($float < 0.0 || $float > 100.0) {
-            throw new InvalidArgumentException(sprintf('Configuration key "%s" in "%s" must be between 0 and 100.', $key, $configPath));
+            throw new InvalidArgumentException(sprintf('Configuration key "%s" in "%s" must be between 0 and 100.', $qualifiedKey, $configPath));
         }
 
         return $float;
     }
 
-    private function parseNonNegativeFloat(mixed $value, string $key, string $configPath): ?float
+    /**
+     * @param array<int|string, mixed> $vars
+     */
+    private function parseNonNegativeFloat(array $vars, string $key, string $configPath): ?float
     {
+        $value = $vars[$key] ?? null;
         if ($value === null) {
             return null;
         }
 
+        $qualifiedKey = 'gates.' . $key;
         if (!is_int($value) && !is_float($value)) {
-            throw new InvalidArgumentException(sprintf('Configuration key "%s" in "%s" must be a non-negative number.', $key, $configPath));
+            throw new InvalidArgumentException(sprintf('Configuration key "%s" in "%s" must be a non-negative number.', $qualifiedKey, $configPath));
         }
 
         $float = (float) $value;
         if ($float < 0.0) {
-            throw new InvalidArgumentException(sprintf('Configuration key "%s" in "%s" must be greater than or equal to 0.', $key, $configPath));
+            throw new InvalidArgumentException(sprintf('Configuration key "%s" in "%s" must be greater than or equal to 0.', $qualifiedKey, $configPath));
         }
 
         return $float;
     }
 
-    private function parseNonNegativeInt(mixed $value, string $key, string $configPath): ?int
+    /**
+     * @param array<int|string, mixed> $vars
+     */
+    private function parseNonNegativeInt(array $vars, string $key, string $configPath): ?int
     {
+        $value = $vars[$key] ?? null;
         if ($value === null) {
             return null;
         }
 
         if (!is_int($value) || $value < 0) {
-            throw new InvalidArgumentException(sprintf('Configuration key "%s" in "%s" must be a non-negative integer.', $key, $configPath));
+            throw new InvalidArgumentException(sprintf('Configuration key "%s" in "%s" must be a non-negative integer.', 'gates.' . $key, $configPath));
         }
 
         return $value;
