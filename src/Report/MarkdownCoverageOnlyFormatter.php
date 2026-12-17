@@ -156,16 +156,14 @@ final readonly class MarkdownCoverageOnlyFormatter
 
     private function formatCoverageStatements(ItemDiff $itemDiff): string
     {
-        if ($itemDiff->current === null) {
-            return '—';
-        }
-
-        return $this->primitives->formatModifiedRatio(
-            $itemDiff->baseline?->covered,
-            $itemDiff->baseline?->statements,
-            $itemDiff->current->covered,
-            $itemDiff->current->statements,
-            $itemDiff->type === ItemChangeType::Modified && $itemDiff->percentageDelta === 0.0,
-        );
+        return $itemDiff->current !== null
+            ? $this->primitives->formatModifiedRatio(
+                $itemDiff->baseline?->covered,
+                $itemDiff->baseline?->statements,
+                $itemDiff->current->covered,
+                $itemDiff->current->statements,
+                $itemDiff->type === ItemChangeType::Modified && $itemDiff->percentageDelta === 0.0,
+            )
+            : '—';
     }
 }

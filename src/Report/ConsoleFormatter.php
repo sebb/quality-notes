@@ -424,30 +424,40 @@ final readonly class ConsoleFormatter
     private function formatModifiedComplexityDelta(ComplexityItemDiff $itemDiff): string
     {
         if ($itemDiff->cognitiveMaxDelta !== 0 || $itemDiff->cyclomaticMaxDelta !== 0) {
-            $parts = [];
-            if ($itemDiff->cognitiveMaxDelta !== 0) {
-                $parts[] = $this->style->formatColoredIntDelta($itemDiff->cognitiveMaxDelta, lowerIsBetter: true);
-            }
-            if ($itemDiff->cyclomaticMaxDelta !== 0) {
-                $parts[] = 'cyc ' . $this->style->formatColoredIntDelta($itemDiff->cyclomaticMaxDelta, lowerIsBetter: true);
-            }
-
-            return implode(', ', $parts);
+            return $this->formatMaxComplexityDelta($itemDiff);
         }
 
         if ($itemDiff->cognitiveTotalDelta !== 0 || $itemDiff->cyclomaticTotalDelta !== 0) {
-            $parts = [];
-            if ($itemDiff->cognitiveTotalDelta !== 0) {
-                $parts[] = sprintf('tot %s%d', $itemDiff->cognitiveTotalDelta > 0 ? '+' : '', $itemDiff->cognitiveTotalDelta);
-            }
-            if ($itemDiff->cyclomaticTotalDelta !== 0) {
-                $parts[] = sprintf('cyc tot %s%d', $itemDiff->cyclomaticTotalDelta > 0 ? '+' : '', $itemDiff->cyclomaticTotalDelta);
-            }
-
-            return sprintf('<fg=gray>%s</>', implode(', ', $parts));
+            return $this->formatTotalComplexityDelta($itemDiff);
         }
 
         return '<fg=gray>unchanged</>';
+    }
+
+    private function formatMaxComplexityDelta(ComplexityItemDiff $itemDiff): string
+    {
+        $parts = [];
+        if ($itemDiff->cognitiveMaxDelta !== 0) {
+            $parts[] = $this->style->formatColoredIntDelta($itemDiff->cognitiveMaxDelta, lowerIsBetter: true);
+        }
+        if ($itemDiff->cyclomaticMaxDelta !== 0) {
+            $parts[] = 'cyc ' . $this->style->formatColoredIntDelta($itemDiff->cyclomaticMaxDelta, lowerIsBetter: true);
+        }
+
+        return implode(', ', $parts);
+    }
+
+    private function formatTotalComplexityDelta(ComplexityItemDiff $itemDiff): string
+    {
+        $parts = [];
+        if ($itemDiff->cognitiveTotalDelta !== 0) {
+            $parts[] = sprintf('tot %+d', $itemDiff->cognitiveTotalDelta);
+        }
+        if ($itemDiff->cyclomaticTotalDelta !== 0) {
+            $parts[] = sprintf('cyc tot %+d', $itemDiff->cyclomaticTotalDelta);
+        }
+
+        return sprintf('<fg=gray>%s</>', implode(', ', $parts));
     }
 
     private function renderDebt(DebtDiff $diff, OutputInterface $output): void
