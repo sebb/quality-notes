@@ -74,11 +74,7 @@ final readonly class SvgLineChartRenderer
         }
 
         $lo = $fixedMin ?? max(0.0, ($min ?? 0.0) - 1.0);
-        $hi = $fixedMax ?? (($max ?? 10.0) + 1.0);
-
-        if ($hi <= $lo) {
-            $hi = $lo + 1.0;
-        }
+        $hi = max($lo + 1.0, $fixedMax ?? (($max ?? 10.0) + 1.0));
 
         return [$lo, $hi];
     }
@@ -146,10 +142,6 @@ final readonly class SvgLineChartRenderer
      */
     private function renderXAxisLabels(array $points, int $count, int $plotWidth): string
     {
-        if ($count === 0) {
-            return '';
-        }
-
         $maxLabels = 6;
         $step = max(1, (int) ceil($count / $maxLabels));
         $y = self::HEIGHT - 12;

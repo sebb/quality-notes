@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sebb\QualityNotes\Tests\Git;
 
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 use Sebb\QualityNotes\Git\GitProcessRunner;
 use Sebb\QualityNotes\Git\GitRepository;
 use Sebb\QualityNotes\Tests\Support\GitRepository as TestGitRepository;
@@ -79,6 +80,29 @@ final class GitRepositoryTest extends TestCase
             } finally {
                 putenv('PATH=' . $previousPath);
             }
+        } finally {
+            $git->cleanup();
+        }
+    }
+
+    public function testReadBlobsBatchHandlesEmptyMissingAndFailure(): void
+    {
+        $git = TestGitRepository::create('quality-notes-repo-batch');
+
+        try {
+            $sha = $git->commitFile('hello.txt', "hello\n", 'Add hello');
+            $blobSha = $git->runGit(['rev-parse', $sha . ':hello.txt']);
+
+            $repository = new GitRepository(new GitProcessRunner($git->repoDir));
+            self::assertSame([], $repository->readBlobsBatch([]));
+
+            $blobs = $repository->readBlobsBatch([$blobSha, $blobSha, '0000000000000000000000000000000000000000']);
+            self::assertSame([$blobSha => "hello\n"], $blobs);
+
+            $nonRepo = new GitRepository(new GitProcessRunner(sys_get_temp_dir()));
+            $this->expectException(RuntimeException::class);
+            $this->expectExceptionMessage('Failed to read git blobs in batch:');
+            $nonRepo->readBlobsBatch([$blobSha]);
         } finally {
             $git->cleanup();
         }

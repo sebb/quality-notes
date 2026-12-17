@@ -171,4 +171,37 @@ final class TrendReportFormattersTest extends TestCase
         $mermaid = (new MermaidTrendFormatter())->format($report);
         self::assertStringContainsString('*No recorded quality metrics found for this revision range.*', $mermaid);
     }
+
+    public function testCoversNeutralBadTrendsSingleCommitAndEightCommitAxisThinning(): void
+    {
+        // 8 commits: coverage flat (neutral 0.00%), debt regressed (bad +3), >6 commits triggers X-axis label thinning
+        $entries = [];
+        for ($i = 8; $i >= 1; --$i) {
+            $entries[] = new HistoryEntry(
+                commitSha: str_repeat((string) $i, 40),
+                shortSha: str_repeat((string) $i, 7),
+                subject: 'Commit ' . $i,
+                committedAt: sprintf('2026-12-%02d', $i),
+                snapshot: new QualitySnapshot(
+                    coverage: new CoverageSummary(new ItemMetrics(10, 8)),
+                    debt: new DebtSummary(tools: ['phpstan' => new ToolDebtSummary(total: $i === 1 ? 2 : 5)]),
+                ),
+            );
+        }
+
+        $report = (new TrendReportBuilder())->build($entries, 'main');
+        self::assertSame('0.00%', $report->kpis[0]->deltaDisplay);
+        self::assertSame('neutral', $report->kpis[0]->trendClass);
+        self::assertSame('+3', $report->kpis[1]->deltaDisplay);
+        self::assertSame('bad', $report->kpis[1]->trendClass);
+
+        $html = (new HtmlTrendFormatter(new SvgLineChartRenderer()))->format($report);
+        self::assertStringContainsString('kpi-neutral', $html);
+        self::assertStringContainsString('kpi-bad', $html);
+
+        // Single commit exercises xForIndex($count <= 1)
+        $singleReport = (new TrendReportBuilder())->build([$entries[0]], 'HEAD');
+        $singleHtml = (new HtmlTrendFormatter(new SvgLineChartRenderer()))->format($singleReport);
+        self::assertStringContainsString('<circle ', $singleHtml);
+    }
 }

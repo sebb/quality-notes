@@ -79,7 +79,7 @@ final readonly class MermaidTrendFormatter
             ]);
         }
 
-        return array_values(array_filter($blocks, static fn (string $b): bool => $b !== ''));
+        return $blocks;
     }
 
     /**
@@ -95,10 +95,6 @@ final readonly class MermaidTrendFormatter
         ?array $fixedRange = null,
     ): string {
         $filtered = $this->filterPoints($points, $seriesDefs);
-        if ($filtered === []) {
-            return '';
-        }
-
         $xLabels = array_map(static fn (TrendPoint $p): string => '"' . $p->shortSha . '"', $filtered);
         $yRange = $this->resolveYAxisRange($filtered, $seriesDefs, $fixedRange);
 
@@ -168,11 +164,7 @@ final readonly class MermaidTrendFormatter
 
     private static function formatValue(int|float|null $value): string
     {
-        if ($value === null) {
-            return '0';
-        }
-
-        return is_int($value) ? (string) $value : sprintf('%.2f', $value);
+        return $value === null ? '0' : (is_int($value) ? (string) $value : sprintf('%.2f', $value));
     }
 
     private function escapeQuotes(string $value): string

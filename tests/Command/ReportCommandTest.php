@@ -20,7 +20,7 @@ final class ReportCommandTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->git = GitRepository::create('quality-notes-report');
+        $this->git = GitRepository::create('quality-notes-report', withRemote: true);
         $this->storage = TestContainerFactory::createStorage($this->git->repoDir);
     }
 
@@ -38,6 +38,10 @@ final class ReportCommandTest extends TestCase
         $this->storage->recordNote(new QualitySnapshot(coverage: new CoverageSummary(new ItemMetrics(10, 9))), $c2);
 
         $tester = TestContainerFactory::createCommandTester('report', $this->storage);
+
+        // Default fetch enabled (no --no-fetch)
+        $exitFetch = $tester->execute([]);
+        self::assertSame(Command::SUCCESS, $exitFetch);
 
         $exitHtml = $tester->execute(['--no-fetch' => true]);
         self::assertSame(Command::SUCCESS, $exitHtml);

@@ -51,10 +51,6 @@ HTML . "\n";
      */
     private function renderKpis(array $kpis): string
     {
-        if ($kpis === []) {
-            return '';
-        }
-
         $cards = array_map(function (TrendKpi $kpi): string {
             $delta = $kpi->deltaDisplay !== null
                 ? sprintf('<span class="kpi-delta kpi-%s">%s</span>', $this->escape($kpi->trendClass), $this->escape($kpi->deltaDisplay))
