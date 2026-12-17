@@ -41,8 +41,7 @@ final readonly class UnifiedItemTableBuilder
 
         usort(
             $rows,
-            static fn (UnifiedItemRow $a, UnifiedItemRow $b): int => $a->sortKey($newFileCoverageThreshold)
-                <=> $b->sortKey($newFileCoverageThreshold),
+            static fn (UnifiedItemRow $a, UnifiedItemRow $b): int => $a->compareTo($b, $newFileCoverageThreshold),
         );
 
         return $rows;

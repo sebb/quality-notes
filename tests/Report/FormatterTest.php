@@ -32,6 +32,7 @@ use Sebb\QualityNotes\Report\MarkdownSummaryFormatter;
 use Sebb\QualityNotes\Report\MarkdownUnifiedCellFormatter;
 use Sebb\QualityNotes\Report\MarkdownUnifiedTableFormatter;
 use Sebb\QualityNotes\Report\ReportItemSorter;
+use Sebb\QualityNotes\Report\SortTier;
 use Sebb\QualityNotes\Report\UnifiedItemRow;
 use Sebb\QualityNotes\Report\UnifiedItemTableBuilder;
 use Sebb\QualityNotes\Serializer\QualitySerializer;
@@ -1534,7 +1535,8 @@ MD;
             'App\\MixedLow',
             typesDiff: new TypeCoverageItemDiff('App\\MixedLow', ItemChangeType::Modified, new TypeBucket(4, 4, mixed: 0), new TypeBucket(4, 4, mixed: 1)),
         );
-        self::assertLessThan(0, $rowMixedRegressHigh->sortKey() <=> $rowMixedRegressLow->sortKey());
+        self::assertSame(SortTier::Regression, $rowMixedRegressHigh->sortKey()[0]);
+        self::assertLessThan(0, $rowMixedRegressHigh->compareTo($rowMixedRegressLow));
 
         $rowMixedImproveHigh = new UnifiedItemRow(
             'App\\MixedImproveHigh',
@@ -1544,7 +1546,8 @@ MD;
             'App\\MixedImproveLow',
             typesDiff: new TypeCoverageItemDiff('App\\MixedImproveLow', ItemChangeType::Modified, new TypeBucket(4, 4, mixed: 1), new TypeBucket(4, 4, mixed: 0)),
         );
-        self::assertLessThan(0, $rowMixedImproveHigh->sortKey() <=> $rowMixedImproveLow->sortKey());
+        self::assertSame(SortTier::Improvement, $rowMixedImproveHigh->sortKey()[0]);
+        self::assertLessThan(0, $rowMixedImproveHigh->compareTo($rowMixedImproveLow));
 
         $addedWithExistingDebt = new UnifiedItemRow(
             'App\\AddedWithDebt',

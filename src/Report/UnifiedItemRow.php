@@ -135,8 +135,16 @@ final readonly class UnifiedItemRow
         return $diffType === null && !$hasCurrent;
     }
 
+    public function compareTo(self $other, float $newFileCoverageThreshold = 0.0): int
+    {
+        return SortTier::compareKeys(
+            $this->sortKey($newFileCoverageThreshold),
+            $other->sortKey($newFileCoverageThreshold),
+        );
+    }
+
     /**
-     * @return array{int, int, float, float, int, int, float, int, string}
+     * @return array{SortTier, list<int|float|string>}
      */
     public function sortKey(float $newFileCoverageThreshold = 0.0): array
     {
@@ -149,49 +157,52 @@ final readonly class UnifiedItemRow
 
         if ($regressions > 0) {
             return [
-                0,
-                -$regressions,
-                min(0.0, $covDelta),
-                min(0.0, $typeDelta),
-                -max(0, $mixedDelta),
-                -$this->worstComplexityIncrease(),
-                -max(0.0, $crapDelta),
-                -max(0, $debtDelta),
-                $this->name,
+                SortTier::Regression,
+                [
+                    -$regressions,
+                    min(0.0, $covDelta),
+                    min(0.0, $typeDelta),
+                    -max(0, $mixedDelta),
+                    -$this->worstComplexityIncrease(),
+                    -max(0.0, $crapDelta),
+                    -max(0, $debtDelta),
+                    $this->name,
+                ],
             ];
         }
 
         if ($this->coverageDiff?->isNewWithLowCoverage($newFileCoverageThreshold) === true) {
-            return [1, 0, $this->currentCoverage->percentage ?? 0.0, 0.0, 0, 0, 0.0, 0, $this->name];
+            return [SortTier::NewLowCoverage, [$this->currentCoverage->percentage ?? 0.0, $this->name]];
         }
 
         if ($this->isAdded()) {
-            return [2, 0, 0.0, 0.0, 0, -($this->currentComplexity?->cognitive->max ?? 0), 0.0, 0, $this->name];
+            return [SortTier::Added, [-($this->currentComplexity?->cognitive->max ?? 0), $this->name]];
         }
 
         if ($this->hasImprovement()) {
             return [
-                3,
-                0,
-                -max(0.0, $covDelta),
-                -max(0.0, $typeDelta),
-                min(0, $mixedDelta),
-                $this->bestComplexityReduction(),
-                min(0.0, $crapDelta),
-                min(0, $debtDelta),
-                $this->name,
+                SortTier::Improvement,
+                [
+                    -max(0.0, $covDelta),
+                    -max(0.0, $typeDelta),
+                    min(0, $mixedDelta),
+                    $this->bestComplexityReduction(),
+                    min(0.0, $crapDelta),
+                    min(0, $debtDelta),
+                    $this->name,
+                ],
             ];
         }
 
         if ($this->isRemovedEverywhere()) {
-            return [6, 0, 0.0, 0.0, 0, 0, 0.0, 0, $this->name];
+            return [SortTier::RemovedEverywhere, [$this->name]];
         }
 
         if ($this->isRemoved()) {
-            return [5, 0, 0.0, 0.0, 0, 0, 0.0, 0, $this->name];
+            return [SortTier::Removed, [$this->name]];
         }
 
-        return [4, 0, 0.0, 0.0, 0, 0, 0.0, 0, $this->name];
+        return [SortTier::Neutral, [$this->name]];
     }
 
     private function modifiedCoverageDelta(): float
