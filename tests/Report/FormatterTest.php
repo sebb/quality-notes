@@ -478,7 +478,7 @@ final class FormatterTest extends TestCase
         self::assertStringContainsString('| 🧩 Type Coverage | 90.00% | 80.00% (16/20) | 🔴 **-10.00%** |', $markdown);
 
         self::assertStringContainsString('| `App\WorseMax` | — | 🔴 cog 9 (**+5**, tot 12, **+6**) · cyc 6 (**+3**, tot 8, **+4**) | — |', $markdown);
-        self::assertStringContainsString('| `App\WorseTotalOnly` | — | 🔴 cog 4 (tot 10, **+4**) · cyc 3 (tot 8, **+2**) | — |', $markdown);
+        self::assertStringContainsString('| `App\WorseTotalOnly` | — | cog 4 (tot 10, **+4**) · cyc 3 (tot 8, **+2**) | — |', $markdown);
         self::assertStringContainsString('| 🆕 `App\AddedComplexity` | — | cog 5 (tot 5) · cyc 3 (tot 3) | — |', $markdown);
         self::assertStringContainsString('| `App\Better` | — | 🟢 cog 5 (**-7**, tot 6, **-8**) · cyc 3 (**-5**, tot 4, **-6**) | — |', $markdown);
         self::assertStringContainsString('| `App\ZeroDelta` | — | cog 2 (tot 2) · cyc 2 (tot 2) | — |', $markdown);
@@ -850,7 +850,6 @@ final class FormatterTest extends TestCase
             '| `App\CovDrop` | 80.00% 🔴 **-10.00%** (16/20) | 8.00 | cog 2 (tot 4) · cyc 2 (tot 4) | 100.00% (4/4) |',
             '| `App\TypeDrop` | — | — | — | 60.00% 🔴 **-40.00%** (3/5) |',
             '| `App\CogWorse` | 80.00% (8/10) | 6.00 | 🔴 cog 6 (**+3**, tot 8, **+4**) · cyc 3 (**+1**, tot 5, **+1**) | — |',
-            '| `App\CogMaxBetterTotalHigher` | — | — | 🔴 cog 5 (**-3**, tot 12, **+2**) · cyc 5 (tot 6) | — |',
             '| `App\CrapWorse` | 80.00% (16/20) | 22.00 🔴 **+10.00** | — | — |',
             '| `App\PartialNewCovLow` | 10.00% ⚠️ **New (low)** (1/10) | 20.00 🆕 | cog 2 (tot 2) · cyc 2 (tot 2) | — |',
             '| 🆕 `App\NewLowCov` | 20.00% ⚠️ **Low** (2/10) | 12.00 | — | — |',
@@ -858,6 +857,7 @@ final class FormatterTest extends TestCase
             '| `App\PartialNewCompTypes` | 90.00% (9/10) | 5.00 | cog 3 (tot 3) · cyc 2 (tot 2) 🆕 | 100.00% 🆕 (4/4) |',
             '| 🆕 `App\NewTypeOnly` | — | — | — | 100.00% (3/3) |',
             '| `App\GainAll` | 80.00% 🟢 **+30.00%** (16/20) | 15.00 🟢 **-10.00** | 🟢 cog 4 (**-2**, tot 5, **-3**) · cyc 3 (**-1**, tot 4, **-2**) | 100.00% 🟢 **+20.00%** (5/5) |',
+            '| `App\CogMaxBetterTotalHigher` | — | — | 🟢 cog 5 (**-3**, tot 12, **+2**) · cyc 5 (tot 6) | — |',
             '| `App\CovFlatCount` | 100.00% (10/10 → 20/20) | 5.00 | — | — |',
             '| `App\PartialRemoved` | ~~100.00%~~ 🗑️ (~~10/10~~) | ~~3.00~~ 🗑️ | cog 2 (tot 2) · cyc 2 (tot 2) | 100.00% (2/2) |',
             '| `App\PartialRemovedCompTypes` | 100.00% (10/10) | 4.00 | ~~cog 2 (tot 2) · cyc 2 (tot 2)~~ 🗑️ | ~~100.00%~~ 🗑️ (~~2/2~~) |',
@@ -1298,5 +1298,102 @@ MD;
         $combinedMd = $this->createMarkdownFormatter()->format($noBaseDiff);
         self::assertStringContainsString('| `App\\Alpha` | 5 🔴 **+5** |', $combinedMd);
         self::assertStringContainsString('| `App\\Cleared` | 0 🟢 **-3** |', $combinedMd);
+    }
+
+    public function testComplexityBadgeAndSortIgnoreTotalOnlyDeltas(): void
+    {
+        $totalOnlyUpBase = new ComplexityItemMetrics(2, 20, new ComplexityDistribution(8, 4.0, 5), new ComplexityDistribution(6, 3.0, 4));
+        $totalOnlyUpCurr = new ComplexityItemMetrics(3, 30, new ComplexityDistribution(12, 4.0, 5), new ComplexityDistribution(10, 3.3, 4));
+        $totalOnlyDownBase = $totalOnlyUpCurr;
+        $totalOnlyDownCurr = $totalOnlyUpBase;
+        $maxImprovedBase = new ComplexityItemMetrics(2, 40, new ComplexityDistribution(18, 9.0, 15), new ComplexityDistribution(16, 8.0, 13));
+        $maxImprovedCurr = new ComplexityItemMetrics(4, 44, new ComplexityDistribution(22, 5.5, 13), new ComplexityDistribution(16, 4.0, 9));
+        $mixedMaxBase = new ComplexityItemMetrics(2, 20, new ComplexityDistribution(10, 5.0, 6), new ComplexityDistribution(10, 5.0, 7));
+        $mixedMaxCurr = new ComplexityItemMetrics(2, 20, new ComplexityDistribution(11, 5.5, 7), new ComplexityDistribution(8, 4.0, 5));
+        $cycOnlyUpBase = new ComplexityItemMetrics(1, 10, new ComplexityDistribution(4, 4.0, 4), new ComplexityDistribution(3, 3.0, 3));
+        $cycOnlyUpCurr = new ComplexityItemMetrics(1, 12, new ComplexityDistribution(6, 6.0, 6), new ComplexityDistribution(3, 3.0, 3));
+        $cycOnlyDownBase = $cycOnlyUpCurr;
+        $cycOnlyDownCurr = $cycOnlyUpBase;
+
+        $totalOnlyUp = new ComplexityItemDiff('App\\TotalOnlyUp', ItemChangeType::Modified, $totalOnlyUpBase, $totalOnlyUpCurr);
+        $totalOnlyDown = new ComplexityItemDiff('App\\TotalOnlyDown', ItemChangeType::Modified, $totalOnlyDownBase, $totalOnlyDownCurr);
+        $maxImprovedTotalUp = new ComplexityItemDiff('App\\MaxImprovedTotalUp', ItemChangeType::Modified, $maxImprovedBase, $maxImprovedCurr);
+        $mixedMax = new ComplexityItemDiff('App\\MixedMax', ItemChangeType::Modified, $mixedMaxBase, $mixedMaxCurr);
+        $cycOnlyUp = new ComplexityItemDiff('App\\CycOnlyUp', ItemChangeType::Modified, $cycOnlyUpBase, $cycOnlyUpCurr);
+        $cycOnlyDown = new ComplexityItemDiff('App\\CycOnlyDown', ItemChangeType::Modified, $cycOnlyDownBase, $cycOnlyDownCurr);
+
+        $rowTotalOnlyUp = new UnifiedItemRow('App\\TotalOnlyUp', complexityDiff: $totalOnlyUp, currentComplexity: $totalOnlyUpCurr);
+        self::assertFalse($rowTotalOnlyUp->isComplexityWorse());
+        self::assertFalse($rowTotalOnlyUp->isComplexityBetter());
+        self::assertSame(0, $rowTotalOnlyUp->regressionCount());
+        self::assertFalse($rowTotalOnlyUp->hasImprovement());
+
+        $rowTotalOnlyDown = new UnifiedItemRow('App\\TotalOnlyDown', complexityDiff: $totalOnlyDown, currentComplexity: $totalOnlyDownCurr);
+        self::assertFalse($rowTotalOnlyDown->isComplexityWorse());
+        self::assertFalse($rowTotalOnlyDown->isComplexityBetter());
+        self::assertSame(0, $rowTotalOnlyDown->regressionCount());
+        self::assertFalse($rowTotalOnlyDown->hasImprovement());
+
+        $rowMaxImproved = new UnifiedItemRow('App\\MaxImprovedTotalUp', complexityDiff: $maxImprovedTotalUp, currentComplexity: $maxImprovedCurr);
+        self::assertFalse($rowMaxImproved->isComplexityWorse());
+        self::assertTrue($rowMaxImproved->isComplexityBetter());
+        self::assertSame(0, $rowMaxImproved->regressionCount());
+        self::assertTrue($rowMaxImproved->hasImprovement());
+
+        $rowMixedMax = new UnifiedItemRow('App\\MixedMax', complexityDiff: $mixedMax, currentComplexity: $mixedMaxCurr);
+        self::assertTrue($rowMixedMax->isComplexityWorse());
+        self::assertFalse($rowMixedMax->isComplexityBetter());
+        self::assertSame(1, $rowMixedMax->regressionCount());
+
+        $rowCycUp = new UnifiedItemRow('App\\CycOnlyUp', complexityDiff: $cycOnlyUp, currentComplexity: $cycOnlyUpCurr);
+        self::assertTrue($rowCycUp->isComplexityWorse());
+
+        $rowCycDown = new UnifiedItemRow('App\\CycOnlyDown', complexityDiff: $cycOnlyDown, currentComplexity: $cycOnlyDownCurr);
+        self::assertTrue($rowCycDown->isComplexityBetter());
+
+        $baseItems = [
+            'App\\TotalOnlyUp' => $totalOnlyUpBase,
+            'App\\TotalOnlyDown' => $totalOnlyDownBase,
+            'App\\MaxImprovedTotalUp' => $maxImprovedBase,
+            'App\\MixedMax' => $mixedMaxBase,
+            'App\\CycOnlyUp' => $cycOnlyUpBase,
+            'App\\CycOnlyDown' => $cycOnlyDownBase,
+            'App\\RemovedClass' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(1, 1.0, 1), new ComplexityDistribution(1, 1.0, 1)),
+        ];
+        $currItems = [
+            'App\\TotalOnlyUp' => $totalOnlyUpCurr,
+            'App\\TotalOnlyDown' => $totalOnlyDownCurr,
+            'App\\MaxImprovedTotalUp' => $maxImprovedCurr,
+            'App\\MixedMax' => $mixedMaxCurr,
+            'App\\CycOnlyUp' => $cycOnlyUpCurr,
+            'App\\CycOnlyDown' => $cycOnlyDownCurr,
+        ];
+        $proj = new ComplexityProjectMetrics(6, 6, 10, 100, new ComplexityDistribution(25, 2.5, 15), new ComplexityDistribution(20, 2.0, 13));
+        $diff = new QualityDiff(
+            complexity: (new ComplexityDiffer())->diff(
+                new ComplexitySummary($proj, $currItems),
+                new ComplexitySummary($proj, $baseItems),
+                'abc1234',
+            ),
+        );
+
+        $markdown = $this->createMarkdownFormatter()->format($diff);
+        $expectedOrder = [
+            '| `App\\CycOnlyUp` | 🔴 cog 3 (tot 3) · cyc 6 (**+2**, tot 6, **+2**) |',
+            '| `App\\MixedMax` | 🔴 cog 5 (**-2**, tot 8, **-2**) · cyc 7 (**+1**, tot 11, **+1**) |',
+            '| `App\\MaxImprovedTotalUp` | 🟢 cog 9 (**-4**, tot 16) · cyc 13 (**-2**, tot 22, **+4**) |',
+            '| `App\\CycOnlyDown` | 🟢 cog 3 (tot 3) · cyc 4 (**-2**, tot 4, **-2**) |',
+            '| `App\\TotalOnlyDown` | cog 4 (tot 6, **-4**) · cyc 5 (tot 8, **-4**) |',
+            '| `App\\TotalOnlyUp` | cog 4 (tot 10, **+4**) · cyc 5 (tot 12, **+4**) |',
+            '| 🗑️ ~~`App\\RemovedClass`~~ | ~~cog 1 (tot 1) · cyc 1 (tot 1)~~ |',
+        ];
+
+        $previousPos = -1;
+        foreach ($expectedOrder as $row) {
+            $pos = strpos($markdown, $row);
+            self::assertNotFalse($pos, sprintf('Expected row not found: %s', $row));
+            self::assertGreaterThan($previousPos, $pos, sprintf('Row out of order: %s', $row));
+            $previousPos = $pos;
+        }
     }
 }

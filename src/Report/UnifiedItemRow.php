@@ -62,9 +62,7 @@ final readonly class UnifiedItemRow
         }
 
         return $this->complexityDiff->cognitiveMaxDelta > 0
-            || $this->complexityDiff->cyclomaticMaxDelta > 0
-            || $this->complexityDiff->cognitiveTotalDelta > 0
-            || $this->complexityDiff->cyclomaticTotalDelta > 0;
+            || $this->complexityDiff->cyclomaticMaxDelta > 0;
     }
 
     public function isComplexityBetter(): bool
@@ -74,9 +72,7 @@ final readonly class UnifiedItemRow
         }
 
         return $this->complexityDiff->cognitiveMaxDelta < 0
-            || $this->complexityDiff->cyclomaticMaxDelta < 0
-            || $this->complexityDiff->cognitiveTotalDelta < 0
-            || $this->complexityDiff->cyclomaticTotalDelta < 0;
+            || $this->complexityDiff->cyclomaticMaxDelta < 0;
     }
 
     public function regressionCount(): int
@@ -236,8 +232,6 @@ final readonly class UnifiedItemRow
         return max(
             $this->complexityDiff->cognitiveMaxDelta,
             $this->complexityDiff->cyclomaticMaxDelta,
-            $this->complexityDiff->cognitiveTotalDelta,
-            $this->complexityDiff->cyclomaticTotalDelta,
             0,
         );
     }
@@ -251,8 +245,6 @@ final readonly class UnifiedItemRow
         return min(
             $this->complexityDiff->cognitiveMaxDelta,
             $this->complexityDiff->cyclomaticMaxDelta,
-            $this->complexityDiff->cognitiveTotalDelta,
-            $this->complexityDiff->cyclomaticTotalDelta,
             0,
         );
     }

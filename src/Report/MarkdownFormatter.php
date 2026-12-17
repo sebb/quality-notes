@@ -366,11 +366,17 @@ final readonly class MarkdownFormatter
             return $this->formatComplexitySnapshot($curr);
         }
 
-        $badge = $this->formatTrendBadge($row->isComplexityWorse() ? 1 : -1, lowerIsBetter: true);
+        $badge = match (true) {
+            $row->isComplexityWorse() => ReportIcon::Regressed->value,
+            $row->isComplexityBetter() => ReportIcon::Improved->value,
+            default => null,
+        };
         $cogPart = $this->formatComplexityMetricPart('cog', $curr->cognitive->max, $curr->cognitive->total, $diff->cognitiveMaxDelta, $diff->cognitiveTotalDelta);
         $cycPart = $this->formatComplexityMetricPart('cyc', $curr->cyclomatic->max, $curr->cyclomatic->total, $diff->cyclomaticMaxDelta, $diff->cyclomaticTotalDelta);
 
-        return sprintf('%s %s · %s', $badge, $cogPart, $cycPart);
+        return $badge !== null
+            ? sprintf('%s %s · %s', $badge, $cogPart, $cycPart)
+            : sprintf('%s · %s', $cogPart, $cycPart);
     }
 
     private function formatComplexityMetricPart(string $label, int $max, int $total, int $maxDelta, int $totalDelta): string
