@@ -16,6 +16,7 @@ use Sebb\QualityNotes\Debt\ToolDebtSummary;
 use Sebb\QualityNotes\Diff\ComplexityDiff;
 use Sebb\QualityNotes\Diff\ComplexityItemDiff;
 use Sebb\QualityNotes\Diff\CoverageDiff;
+use Sebb\QualityNotes\Diff\CoverageDiffer;
 use Sebb\QualityNotes\Diff\DebtDiffer;
 use Sebb\QualityNotes\Diff\ItemChangeType;
 use Sebb\QualityNotes\Diff\ItemDiff;
@@ -331,6 +332,47 @@ final class GitHubAnnotationsFormatterTest extends TestCase
         self::assertStringContainsString('title=Cognitive complexity hotspot', $joined);
         self::assertStringContainsString('src/Changed.php', $joined);
         self::assertStringNotContainsString('src/Untouched.php', $joined);
+    }
+
+    public function testBaselineScopingExcludesUntouchedClassInMultiClassFile(): void
+    {
+        $baseCov = new CoverageSummary(
+            project: new ItemMetrics(20, 18),
+            items: [
+                'App\ClassA' => new ItemMetrics(10, 9),
+                'App\ClassB' => new ItemMetrics(10, 9),
+            ],
+        );
+        $currCov = new CoverageSummary(
+            project: new ItemMetrics(20, 17),
+            items: [
+                'App\ClassA' => new ItemMetrics(10, 8),
+                'App\ClassB' => new ItemMetrics(10, 9),
+            ],
+        );
+
+        $diff = new QualityDiff(
+            coverage: (new CoverageDiffer())->diff($currCov, $baseCov, 'abc1234'),
+            complexity: new ComplexityDiff(current: new ComplexitySummary(
+                new ComplexityProjectMetrics(2, 2, 2, 20, new ComplexityDistribution(20, 10.0, 20), new ComplexityDistribution(20, 10.0, 20, 2)),
+            )),
+            metadata: new SourceMetadata(
+                itemLocations: [
+                    'App\ClassA' => new ItemLocation('src/Multi.php', 5),
+                    'App\ClassB' => new ItemLocation('src/Multi.php', 50),
+                ],
+                cognitiveHotspots: [
+                    new MethodHotspot('App\ClassA', 'changedMethod', 'src/Multi.php', 12, 18.0),
+                    new MethodHotspot('App\ClassB', 'untouchedMethod', 'src/Multi.php', 60, 22.0),
+                ],
+            ),
+        );
+
+        $report = $this->createFormatter()->format($diff);
+        $joined = implode("\n", $report->lines);
+
+        self::assertStringContainsString('App\ClassA::changedMethod()', $joined);
+        self::assertStringNotContainsString('App\ClassB::untouchedMethod()', $joined);
     }
 
     private function createFormatter(): GitHubAnnotationsFormatter

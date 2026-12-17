@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sebb\QualityNotes\Tests\Report;
 
+use JsonSerializable;
 use PHPUnit\Framework\TestCase;
 use Sebb\QualityNotes\Complexity\ComplexityDistribution;
 use Sebb\QualityNotes\Complexity\ComplexityItemMetrics;
@@ -21,6 +22,7 @@ use Sebb\QualityNotes\Diff\ItemDiff;
 use Sebb\QualityNotes\Diff\QualityDiff;
 use Sebb\QualityNotes\Diff\TypeCoverageDiff;
 use Sebb\QualityNotes\Diff\TypeCoverageItemDiff;
+use Sebb\QualityNotes\Report\CodeQualityFinding;
 use Sebb\QualityNotes\Report\CodeQualityFindingCollector;
 use Sebb\QualityNotes\Report\GitLabCodeQualityFormatter;
 use Sebb\QualityNotes\Serializer\QualitySerializer;
@@ -424,6 +426,7 @@ final class GitLabCodeQualityFormatterTest extends TestCase
         self::assertSame('major', $decoded[1]['severity']);
         self::assertSame('src/NewFile.php', $decoded[1]['location']['path']);
         self::assertStringContainsString('New baseline debt in src/NewFile.php: 6 ignored error(s)', $decoded[1]['description']);
+        self::assertArrayNotHasKey(JsonSerializable::class, class_implements(CodeQualityFinding::class) ?: []);
     }
 
     private function createFormatter(): GitLabCodeQualityFormatter

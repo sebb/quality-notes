@@ -21,9 +21,17 @@ use Sebb\QualityNotes\Diff\ItemChangeType;
 use Sebb\QualityNotes\Diff\ItemDiff;
 use Sebb\QualityNotes\Diff\QualityDiff;
 use Sebb\QualityNotes\Diff\TypeCoverageDiffer;
+use Sebb\QualityNotes\Diff\TypeCoverageItemDiff;
 use Sebb\QualityNotes\Report\ConsoleFormatter;
+use Sebb\QualityNotes\Report\ConsoleStyleHelper;
 use Sebb\QualityNotes\Report\JsonFormatter;
+use Sebb\QualityNotes\Report\MarkdownCoverageOnlyFormatter;
 use Sebb\QualityNotes\Report\MarkdownFormatter;
+use Sebb\QualityNotes\Report\MarkdownPrimitives;
+use Sebb\QualityNotes\Report\MarkdownSummaryFormatter;
+use Sebb\QualityNotes\Report\MarkdownUnifiedCellFormatter;
+use Sebb\QualityNotes\Report\MarkdownUnifiedTableFormatter;
+use Sebb\QualityNotes\Report\ReportItemSorter;
 use Sebb\QualityNotes\Report\UnifiedItemRow;
 use Sebb\QualityNotes\Report\UnifiedItemTableBuilder;
 use Sebb\QualityNotes\Serializer\QualitySerializer;
@@ -45,7 +53,7 @@ final class FormatterTest extends TestCase
         $diff = new QualityDiff(coverage: (new CoverageDiffer())->diff($current));
 
         $consoleOutput = new BufferedOutput();
-        (new ConsoleFormatter())->render($diff, $consoleOutput);
+        $this->createConsoleFormatter()->render($diff, $consoleOutput);
         self::assertStringContainsString('Test Coverage: 80.00% (40/50 statements) — no baseline note found', $consoleOutput->fetch());
 
         $markdown = $this->createMarkdownFormatter()->format($diff);
@@ -72,7 +80,7 @@ final class FormatterTest extends TestCase
         $diff = new QualityDiff(coverage: (new CoverageDiffer())->diff($summary, $summary, 'abc1234def5678'));
 
         $consoleOutput = new BufferedOutput();
-        (new ConsoleFormatter())->render($diff, $consoleOutput);
+        $this->createConsoleFormatter()->render($diff, $consoleOutput);
         $consoleText = $consoleOutput->fetch();
         self::assertStringContainsString('Test Coverage: 80.00% (unchanged vs abc1234 | 40/50 statements)', $consoleText);
         self::assertStringNotContainsString('➔', $consoleText);
@@ -110,7 +118,7 @@ final class FormatterTest extends TestCase
         $diff = new QualityDiff(coverage: (new CoverageDiffer())->diff($current, $baseline, 'fedcba987654', commitsBehindTarget: 2));
 
         $consoleOutput = new BufferedOutput();
-        (new ConsoleFormatter())->render($diff, $consoleOutput);
+        $this->createConsoleFormatter()->render($diff, $consoleOutput);
         $consoleText = $consoleOutput->fetch();
 
         self::assertStringContainsString('85.00% ➔ 80.00% (-5.00% vs fedcba9 (2 commits behind target) | 80/100 statements)', $consoleText);
@@ -318,7 +326,7 @@ final class FormatterTest extends TestCase
         self::assertStringNotContainsString('Type Coverage Changes', $markdown);
 
         $consoleOutput = new BufferedOutput();
-        (new ConsoleFormatter())->render($qualityDiff, $consoleOutput);
+        $this->createConsoleFormatter()->render($qualityDiff, $consoleOutput);
         $consoleText = $consoleOutput->fetch();
         self::assertStringContainsString('Test Coverage: 80.00% ➔ 86.00%', $consoleText);
         self::assertStringContainsString('Max CRAP 14.00', $consoleText);
@@ -380,7 +388,7 @@ final class FormatterTest extends TestCase
         self::assertStringContainsString('| 🧩 Type Coverage | — | 90.00% (9/10) | 🆕 No baseline |', $markdown);
 
         $consoleOutput = new BufferedOutput();
-        (new ConsoleFormatter())->render($multiNoBaseDiff, $consoleOutput);
+        $this->createConsoleFormatter()->render($multiNoBaseDiff, $consoleOutput);
         $consoleText = $consoleOutput->fetch();
         self::assertStringContainsString('Complexity: Cognitive max 16 (avg 9.00, 1 hotspots), Cyclomatic max 4 (avg 3.00) — no baseline note found', $consoleText);
         self::assertStringContainsString('Type Coverage: 90.00% (9/10 declarations) — no baseline note found', $consoleText);
@@ -491,7 +499,7 @@ final class FormatterTest extends TestCase
         self::assertStringContainsString('| 🗑️ ~~`App\TypeRemoved`~~ | — | — | ~~75.00% (3/4)~~ |', $markdown);
 
         $consoleOutput = new BufferedOutput();
-        (new ConsoleFormatter())->render($diff, $consoleOutput);
+        $this->createConsoleFormatter()->render($diff, $consoleOutput);
         $consoleText = $consoleOutput->fetch();
         self::assertStringContainsString('App\RemovedComplexity', $consoleText);
         self::assertStringContainsString('was 4/5', $consoleText);
@@ -516,7 +524,7 @@ final class FormatterTest extends TestCase
         self::assertStringContainsString('| 🧩 Type Coverage | 90.00% | 90.00% (18/20) | ⚪ Unchanged |', $unchangedMarkdown);
 
         $unchangedConsole = new BufferedOutput();
-        (new ConsoleFormatter())->render($unchangedDiff, $unchangedConsole);
+        $this->createConsoleFormatter()->render($unchangedDiff, $unchangedConsole);
         $unchangedConsoleText = $unchangedConsole->fetch();
         self::assertStringContainsString('Test Coverage: 90.00% (unchanged vs fedcba9 | 90/100 statements | Max CRAP 25.00)', $unchangedConsoleText);
         self::assertStringContainsString('Cognitive Complexity: max 18 (unchanged vs fedcba9 | avg 4.00, 1 hotspots)', $unchangedConsoleText);
@@ -548,7 +556,7 @@ final class FormatterTest extends TestCase
         $diff = new QualityDiff(coverage: (new CoverageDiffer())->diff($current, $baseline, 'b6c5271abcdef'));
 
         $consoleOutput = new BufferedOutput();
-        (new ConsoleFormatter())->render($diff, $consoleOutput);
+        $this->createConsoleFormatter()->render($diff, $consoleOutput);
         $consoleText = $consoleOutput->fetch();
 
         self::assertStringContainsString('Test Coverage: 80.00% (unchanged vs b6c5271 | 44/55 statements)', $consoleText);
@@ -593,7 +601,7 @@ final class FormatterTest extends TestCase
         self::assertStringContainsString('| `App\Service\EmptyNewService` | 100.00% | 🆕 New | 0/0 |', $defaultMarkdown);
 
         $defaultConsole = new BufferedOutput();
-        (new ConsoleFormatter())->render($diff, $defaultConsole);
+        $this->createConsoleFormatter()->render($diff, $defaultConsole);
         $defaultConsoleText = $defaultConsole->fetch();
         self::assertStringContainsString('NEW (LOW)', $defaultConsoleText);
         self::assertMatchesRegularExpression('/NEW \(LOW\).*App\\\\Service\\\\ZeroNewService.*low/s', $defaultConsoleText);
@@ -621,7 +629,7 @@ final class FormatterTest extends TestCase
         }
 
         $customConsole = new BufferedOutput();
-        (new ConsoleFormatter())->render($diff, $customConsole, newFileCoverageThreshold: 80.0);
+        $this->createConsoleFormatter()->render($diff, $customConsole, newFileCoverageThreshold: 80.0);
         $customConsoleText = $customConsole->fetch();
         self::assertMatchesRegularExpression('/NEW \(LOW\).*App\\\\Service\\\\LowNewService/s', $customConsoleText);
         self::assertMatchesRegularExpression('/\|\s*NEW\s*\|\s*App\\\\Service\\\\MetThresholdService/', $customConsoleText);
@@ -678,7 +686,7 @@ final class FormatterTest extends TestCase
 
         $worseDiff = new QualityDiff(complexity: (new ComplexityDiffer())->diff($worseAvg, $baseline, 'abcdef123456'));
         $worseOut = new BufferedOutput();
-        (new ConsoleFormatter())->render($worseDiff, $worseOut);
+        $this->createConsoleFormatter()->render($worseDiff, $worseOut);
         $worseText = $worseOut->fetch();
 
         self::assertStringNotContainsString('unchanged', $worseText);
@@ -699,7 +707,7 @@ final class FormatterTest extends TestCase
 
         $betterDiff = new QualityDiff(complexity: (new ComplexityDiffer())->diff($betterAvg, $baseline, 'abcdef123456'));
         $betterOut = new BufferedOutput();
-        (new ConsoleFormatter())->render($betterDiff, $betterOut);
+        $this->createConsoleFormatter()->render($betterDiff, $betterOut);
         $betterText = $betterOut->fetch();
 
         self::assertStringNotContainsString('unchanged', $betterText);
@@ -736,7 +744,7 @@ final class FormatterTest extends TestCase
         );
 
         $consoleOutput = new BufferedOutput();
-        (new ConsoleFormatter())->render($diff, $consoleOutput);
+        $this->createConsoleFormatter()->render($diff, $consoleOutput);
         $consoleText = $consoleOutput->fetch();
         self::assertStringContainsString('vs aaa1111 (2 commits behind target)', $consoleText);
         self::assertStringContainsString('vs bbb2222 | avg 2.00', $consoleText);
@@ -993,7 +1001,7 @@ MD;
             ),
         );
         $consoleNoBase = new BufferedOutput();
-        (new ConsoleFormatter())->render($noBase, $consoleNoBase);
+        $this->createConsoleFormatter()->render($noBase, $consoleNoBase);
         self::assertStringContainsString('10/10 declarations | 2 mixed', $consoleNoBase->fetch());
 
         $mdNoBase = $this->createMarkdownFormatter()->format($noBase);
@@ -1013,7 +1021,7 @@ MD;
         );
 
         $consoleOut = new BufferedOutput();
-        (new ConsoleFormatter())->render($diff, $consoleOut);
+        $this->createConsoleFormatter()->render($diff, $consoleOut);
         $consoleText = $consoleOut->fetch();
         self::assertStringContainsString('20/20 declarations | 4 mixed (+1)', $consoleText);
         self::assertStringContainsString('mixed -2', $consoleText);
@@ -1046,7 +1054,7 @@ MD;
         );
         $comboMd = $this->createMarkdownFormatter()->format($comboDiff);
         self::assertStringContainsString('| 🧩 Type Coverage | 83.33% (2 mixed) | 91.67% (11/12, 4 mixed) | 🟢 **+8.34%** · mixed **+2** |', $comboMd);
-        self::assertStringContainsString('83.33% 🟢 **+16.66%** · mixed **+1** (5/6, 2 mixed)', $comboMd);
+        self::assertStringContainsString('83.33% 🟢 **+16.66%** · **mixed +1** (5/6, 1→2 mixed)', $comboMd);
         self::assertStringContainsString('| 🆕 `App\AddedMixed` | 100.00% (6/6, 2 mixed) |', $comboMd);
         self::assertStringContainsString('~~100.00% (6/6, 1 mixed)~~', $comboMd);
     }
@@ -1072,7 +1080,22 @@ MD;
 
     private function createMarkdownFormatter(): MarkdownFormatter
     {
-        return new MarkdownFormatter(new UnifiedItemTableBuilder());
+        $primitives = new MarkdownPrimitives();
+
+        return new MarkdownFormatter(
+            new MarkdownCoverageOnlyFormatter($primitives, new ReportItemSorter()),
+            new MarkdownSummaryFormatter($primitives),
+            new MarkdownUnifiedTableFormatter(
+                new UnifiedItemTableBuilder(),
+                new MarkdownUnifiedCellFormatter($primitives),
+                $primitives,
+            ),
+        );
+    }
+
+    private function createConsoleFormatter(): ConsoleFormatter
+    {
+        return new ConsoleFormatter(new ConsoleStyleHelper(), new ReportItemSorter());
     }
 
     public function testFormatsDebtInConsoleMarkdownJsonAndUnifiedTable(): void
@@ -1125,7 +1148,7 @@ MD;
         $diff = new QualityDiff(coverage: $coverageDiff, debt: $debtDiff, metadata: $metadata);
 
         $consoleOutput = new BufferedOutput();
-        (new ConsoleFormatter())->render($diff, $consoleOutput);
+        $this->createConsoleFormatter()->render($diff, $consoleOutput);
         $console = $consoleOutput->fetch();
         self::assertStringContainsString('Baseline Debt: 12 ➔ 13 (+1 vs abc1234 | phpstan: 13)', $console);
         self::assertStringContainsString('NEW DEBT', $console);
@@ -1150,7 +1173,7 @@ MD;
         // Debt-only without baseline
         $noBaseDiff = new QualityDiff(debt: (new DebtDiffer())->diff($currDebt));
         $noBaseConsole = new BufferedOutput();
-        (new ConsoleFormatter())->render($noBaseDiff, $noBaseConsole);
+        $this->createConsoleFormatter()->render($noBaseDiff, $noBaseConsole);
         self::assertStringContainsString('Baseline Debt: 13 (phpstan: 13) — no baseline note found', $noBaseConsole->fetch());
         $noBaseMd = $this->createMarkdownFormatter()->format($noBaseDiff);
         self::assertStringContainsString('🆕 No baseline', $noBaseMd);
@@ -1166,7 +1189,7 @@ MD;
             debt: new \Sebb\QualityNotes\Diff\DebtDiff($unchangedDebt, $unchangedDebt, 'abc1234'),
         );
         $unchangedConsole = new BufferedOutput();
-        (new ConsoleFormatter())->render($unchangedDiff, $unchangedConsole);
+        $this->createConsoleFormatter()->render($unchangedDiff, $unchangedConsole);
         $unchangedConsoleStr = $unchangedConsole->fetch();
         self::assertStringContainsString('Baseline Debt: 0 (unchanged vs abc1234 | total)', $unchangedConsoleStr);
         self::assertStringContainsString('No item-level baseline debt changes.', $unchangedConsoleStr);
@@ -1395,5 +1418,149 @@ MD;
             self::assertGreaterThan($previousPos, $pos, sprintf('Row out of order: %s', $row));
             $previousPos = $pos;
         }
+    }
+
+    public function testConsoleStyleHelperZeroGrayAndComplexityDirectionAndEscaping(): void
+    {
+        $helper = new ConsoleStyleHelper();
+        self::assertSame('<fg=gray>0.00</>', $helper->formatColoredFloatDelta(0.0));
+        self::assertSame('<fg=gray>0.00</>', $helper->formatColoredFloatDelta(0.0, lowerIsBetter: true));
+        self::assertSame('<fg=gray>0</>', $helper->formatColoredIntDelta(0));
+        self::assertSame('<fg=gray>0</>', $helper->formatColoredIntDelta(0, lowerIsBetter: true));
+
+        $proj = new ComplexityProjectMetrics(3, 3, 6, 60, new ComplexityDistribution(12, 2.0, 5), new ComplexityDistribution(12, 2.0, 5));
+        $baseComp = new ComplexitySummary($proj, [
+            'App\\CycTotOnly' => new ComplexityItemMetrics(1, 10, new ComplexityDistribution(3, 3.0, 3), new ComplexityDistribution(3, 3.0, 3)),
+            'App\\MixedMax' => new ComplexityItemMetrics(2, 20, new ComplexityDistribution(10, 5.0, 6), new ComplexityDistribution(10, 5.0, 7)),
+            'App\\CogTotOnly' => new ComplexityItemMetrics(1, 10, new ComplexityDistribution(4, 4.0, 4), new ComplexityDistribution(4, 4.0, 4)),
+        ]);
+        $currComp = new ComplexitySummary($proj, [
+            'App\\CycTotOnly' => new ComplexityItemMetrics(2, 15, new ComplexityDistribution(6, 3.0, 3), new ComplexityDistribution(3, 1.5, 3)),
+            'App\\MixedMax' => new ComplexityItemMetrics(2, 20, new ComplexityDistribution(11, 5.5, 7), new ComplexityDistribution(8, 4.0, 5)),
+            'App\\CogTotOnly' => new ComplexityItemMetrics(2, 15, new ComplexityDistribution(4, 2.0, 4), new ComplexityDistribution(8, 4.0, 4)),
+        ]);
+
+        $debtDiff = (new DebtDiffer())->diff(
+            new DebtSummary(tools: ['phpstan<tag>' => new ToolDebtSummary(total: 1, items: ['src/<bad>.php' => 1])]),
+            new DebtSummary(tools: ['phpstan<tag>' => new ToolDebtSummary(total: 0, items: [])]),
+            'abc1234',
+        );
+
+        $diff = new QualityDiff(
+            complexity: (new ComplexityDiffer())->diff($currComp, $baseComp, 'abc1234'),
+            debt: $debtDiff,
+        );
+
+        $decorated = new BufferedOutput(decorated: true);
+        $this->createConsoleFormatter()->render($diff, $decorated);
+        $ansi = $decorated->fetch();
+
+        // Mixed-sign max renders red CHANGED and both -2 and cyc +1
+        self::assertStringContainsString("\e[31mCHANGED\e[39m", $ansi);
+        self::assertStringContainsString('cyc ', $ansi);
+        // Total-only deltas render gray UNCHANGED and gray tot +4 / cyc tot +3
+        self::assertStringContainsString("\e[90mUNCHANGED\e[39m", $ansi);
+        self::assertStringContainsString("\e[90mcyc tot +3\e[39m", $ansi);
+        self::assertStringContainsString("\e[90mtot +4\e[39m", $ansi);
+        // Dynamic tool & item names with <tag> are escaped and rendered literally
+        self::assertStringContainsString('phpstan<tag>: 1', $ansi);
+        self::assertStringContainsString('src/<bad>.php', $ansi);
+    }
+
+    public function testConsoleFormatterSortsComplexityAndTypesTables(): void
+    {
+        $projComp = new ComplexityProjectMetrics(5, 5, 5, 50, new ComplexityDistribution(10, 2.0, 5), new ComplexityDistribution(10, 2.0, 5));
+        $baseComp = new ComplexitySummary($projComp, [
+            'App\\ZRemoved' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(2, 2.0, 2), new ComplexityDistribution(2, 2.0, 2)),
+            'App\\ANeutralTot' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(2, 2.0, 2), new ComplexityDistribution(2, 2.0, 2)),
+            'App\\BImproved' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(2, 2.0, 2), new ComplexityDistribution(5, 5.0, 5)),
+            'App\\CWorse' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(2, 2.0, 2), new ComplexityDistribution(2, 2.0, 2)),
+        ]);
+        $currComp = new ComplexitySummary($projComp, [
+            'App\\ANeutralTot' => new ComplexityItemMetrics(2, 8, new ComplexityDistribution(4, 2.0, 2), new ComplexityDistribution(4, 2.0, 2)),
+            'App\\BImproved' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(2, 2.0, 2), new ComplexityDistribution(2, 2.0, 2)),
+            'App\\CWorse' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(2, 2.0, 2), new ComplexityDistribution(4, 4.0, 4)),
+            'App\\DAdded' => new ComplexityItemMetrics(1, 5, new ComplexityDistribution(3, 3.0, 3), new ComplexityDistribution(3, 3.0, 3)),
+        ]);
+
+        $baseTypes = $this->createMixedTypeSummary(10, 12, 1, [
+            'App\\TRemoved' => new TypeBucket(2, 2),
+            'App\\TBetter' => new TypeBucket(2, 4),
+            'App\\TWorse' => new TypeBucket(4, 4),
+        ]);
+        $currTypes = $this->createMixedTypeSummary(10, 12, 1, [
+            'App\\TBetter' => new TypeBucket(4, 4),
+            'App\\TWorse' => new TypeBucket(2, 4),
+            'App\\TAdded' => new TypeBucket(2, 2),
+        ]);
+
+        $diff = new QualityDiff(
+            complexity: (new ComplexityDiffer())->diff($currComp, $baseComp, 'abc1234'),
+            types: (new TypeCoverageDiffer())->diff($currTypes, $baseTypes, 'abc1234'),
+        );
+
+        $out = new BufferedOutput();
+        $this->createConsoleFormatter()->render($diff, $out);
+        $text = $out->fetch();
+
+        // Complexity order: CWorse -> DAdded -> BImproved -> ANeutralTot -> ZRemoved
+        $compOrder = ['App\\CWorse', 'App\\DAdded', 'App\\BImproved', 'App\\ANeutralTot', 'App\\ZRemoved'];
+        $prev = -1;
+        foreach ($compOrder as $name) {
+            $pos = strpos($text, $name);
+            self::assertNotFalse($pos);
+            self::assertGreaterThan($prev, $pos, "Out of order: $name");
+            $prev = $pos;
+        }
+
+        // Types order: TWorse -> TAdded -> TBetter -> TRemoved
+        $typeOrder = ['App\\TWorse', 'App\\TAdded', 'App\\TBetter', 'App\\TRemoved'];
+        $prev = -1;
+        foreach ($typeOrder as $name) {
+            $pos = strpos($text, $name);
+            self::assertNotFalse($pos);
+            self::assertGreaterThan($prev, $pos, "Out of order: $name");
+            $prev = $pos;
+        }
+    }
+
+    public function testUnifiedItemRowMixedTieBreakerDebtAddedEverywhereAndMixedDropToZero(): void
+    {
+        $rowMixedRegressHigh = new UnifiedItemRow(
+            'App\\MixedHigh',
+            typesDiff: new TypeCoverageItemDiff('App\\MixedHigh', ItemChangeType::Modified, new TypeBucket(4, 4, mixed: 0), new TypeBucket(4, 4, mixed: 3)),
+        );
+        $rowMixedRegressLow = new UnifiedItemRow(
+            'App\\MixedLow',
+            typesDiff: new TypeCoverageItemDiff('App\\MixedLow', ItemChangeType::Modified, new TypeBucket(4, 4, mixed: 0), new TypeBucket(4, 4, mixed: 1)),
+        );
+        self::assertLessThan(0, $rowMixedRegressHigh->sortKey() <=> $rowMixedRegressLow->sortKey());
+
+        $rowMixedImproveHigh = new UnifiedItemRow(
+            'App\\MixedImproveHigh',
+            typesDiff: new TypeCoverageItemDiff('App\\MixedImproveHigh', ItemChangeType::Modified, new TypeBucket(4, 4, mixed: 3), new TypeBucket(4, 4, mixed: 0)),
+        );
+        $rowMixedImproveLow = new UnifiedItemRow(
+            'App\\MixedImproveLow',
+            typesDiff: new TypeCoverageItemDiff('App\\MixedImproveLow', ItemChangeType::Modified, new TypeBucket(4, 4, mixed: 1), new TypeBucket(4, 4, mixed: 0)),
+        );
+        self::assertLessThan(0, $rowMixedImproveHigh->sortKey() <=> $rowMixedImproveLow->sortKey());
+
+        $addedWithExistingDebt = new UnifiedItemRow(
+            'App\\AddedWithDebt',
+            coverageDiff: new ItemDiff('App\\AddedWithDebt', ItemChangeType::Added, null, new ItemMetrics(10, 10)),
+            currentCoverage: new ItemMetrics(10, 10),
+            currentDebt: 2,
+        );
+        self::assertTrue($addedWithExistingDebt->isAdded());
+        self::assertFalse($addedWithExistingDebt->isAddedEverywhere());
+
+        // Markdown unified types cell when percentageDelta !== 0.0 and mixed drops to 0 (1->0 mixed)
+        $base = $this->createMixedTypeSummary(4, 6, 1, ['App\\DropMixedToZero' => new TypeBucket(4, 6, mixed: 1)]);
+        $curr = $this->createMixedTypeSummary(6, 6, 0, ['App\\DropMixedToZero' => new TypeBucket(6, 6, mixed: 0)]);
+        $md = $this->createMarkdownFormatter()->format(new QualityDiff(
+            types: (new TypeCoverageDiffer())->diff($curr, $base, 'abc1234'),
+        ));
+        self::assertStringContainsString('100.00% 🟢 **+33.33%** · **mixed -1** (6/6, 1→0 mixed)', $md);
     }
 }

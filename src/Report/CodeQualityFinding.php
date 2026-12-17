@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace Sebb\QualityNotes\Report;
 
-use JsonSerializable;
-
-final readonly class CodeQualityFinding implements JsonSerializable
+final readonly class CodeQualityFinding
 {
     public int $line;
 
@@ -22,30 +20,5 @@ final readonly class CodeQualityFinding implements JsonSerializable
         public ?string $itemKey = null,
     ) {
         $this->line = max(1, $line);
-    }
-
-    /**
-     * @return array{
-     *     description: string,
-     *     check_name: string,
-     *     fingerprint: string,
-     *     severity: string,
-     *     location: array{path: string, lines: array{begin: int}}
-     * }
-     */
-    public function jsonSerialize(): array
-    {
-        return [
-            'description' => $this->description,
-            'check_name' => $this->checkName,
-            'fingerprint' => $this->fingerprint,
-            'severity' => $this->severity->value,
-            'location' => [
-                'path' => $this->path,
-                'lines' => [
-                    'begin' => $this->line,
-                ],
-            ],
-        ];
     }
 }

@@ -19,6 +19,12 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 final readonly class ConsoleFormatter
 {
+    public function __construct(
+        private ConsoleStyleHelper $style,
+        private ReportItemSorter $sorter,
+    ) {
+    }
+
     public function render(QualityDiff $diff, OutputInterface $output, float $newFileCoverageThreshold = 0.0): void
     {
         $hasPreviousSection = false;
@@ -56,41 +62,22 @@ final readonly class ConsoleFormatter
     private function renderCoverage(CoverageDiff $diff, OutputInterface $output, float $newFileCoverageThreshold = 0.0): void
     {
         $project = $diff->current->project;
-        $crapSuffix = $this->formatCoverageCrapSuffix($project->maxCrap, $project->crapHotspots);
+        $hasBaseline = $this->renderPercentageHeader(
+            $output,
+            label: 'Test Coverage',
+            unit: 'statements',
+            currentPercentage: $project->percentage,
+            baselinePercentage: $diff->baseline?->project->percentage,
+            percentageDelta: $diff->projectPercentageDelta,
+            currentCount: $project->covered,
+            currentTotal: $project->statements,
+            suffix: $this->formatCoverageCrapSuffix($project->maxCrap, $project->crapHotspots),
+            baselineCommit: $diff->baselineCommit,
+            commitsBehindTarget: $diff->commitsBehindTarget,
+        );
 
-        if ($diff->baseline === null) {
-            $output->writeln(sprintf(
-                '<info>Test Coverage:</info> <options=bold>%.2f%%</> (%d/%d statements%s) — <comment>no baseline note found</comment>',
-                $project->percentage,
-                $project->covered,
-                $project->statements,
-                $crapSuffix,
-            ));
-
+        if (!$hasBaseline) {
             return;
-        }
-
-        $percentageDelta = $diff->projectPercentageDelta ?? 0.0;
-        if ($percentageDelta === 0.0) {
-            $output->writeln(sprintf(
-                '<info>Test Coverage:</info> <options=bold>%.2f%%</> (<fg=gray>unchanged</> vs %s | %d/%d statements%s)',
-                $project->percentage,
-                $this->formatBaselineReference($diff->baselineCommit, $diff->commitsBehindTarget),
-                $project->covered,
-                $project->statements,
-                $crapSuffix,
-            ));
-        } else {
-            $output->writeln(sprintf(
-                '<info>Test Coverage:</info> %.2f%% ➔ <options=bold>%.2f%%</> (%s vs %s | %d/%d statements%s)',
-                $diff->baseline->project->percentage,
-                $project->percentage,
-                $this->formatColoredPercentDelta($percentageDelta),
-                $this->formatBaselineReference($diff->baselineCommit, $diff->commitsBehindTarget),
-                $project->covered,
-                $project->statements,
-                $crapSuffix,
-            ));
         }
 
         if ($diff->changedItems === []) {
@@ -99,47 +86,166 @@ final readonly class ConsoleFormatter
             return;
         }
 
-        $this->renderCoverageTable($diff->changedItems, $output, $newFileCoverageThreshold);
+        $rows = array_map(
+            fn (ItemDiff $itemDiff): array => $this->buildCoverageRow($itemDiff, $newFileCoverageThreshold),
+            $this->sorter->sortCoverageItems($diff->changedItems, $newFileCoverageThreshold),
+        );
+        $this->renderPercentageTable($output, 'Statements', $rows);
+    }
+
+    private function renderTypes(TypeCoverageDiff $diff, OutputInterface $output): void
+    {
+        $project = $diff->current->project;
+        $hasBaseline = $this->renderPercentageHeader(
+            $output,
+            label: 'Type Coverage',
+            unit: 'declarations',
+            currentPercentage: $project->percentage,
+            baselinePercentage: $diff->baseline?->project->percentage,
+            percentageDelta: $diff->projectPercentageDelta,
+            currentCount: $project->typed,
+            currentTotal: $project->total,
+            suffix: $this->formatMixedSuffix($project->mixed, $diff->projectMixedDelta),
+            baselineCommit: $diff->baselineCommit,
+            commitsBehindTarget: $diff->commitsBehindTarget,
+        );
+
+        if (!$hasBaseline) {
+            return;
+        }
+
+        if ($diff->changedItems === []) {
+            $output->writeln('No item-level type coverage changes.');
+
+            return;
+        }
+
+        $rows = array_map(
+            $this->buildTypeRow(...),
+            $this->sorter->sortTypeItems($diff->changedItems),
+        );
+        $this->renderPercentageTable($output, 'Declarations', $rows);
+    }
+
+    private function renderPercentageHeader(
+        OutputInterface $output,
+        string $label,
+        string $unit,
+        float $currentPercentage,
+        ?float $baselinePercentage,
+        ?float $percentageDelta,
+        int $currentCount,
+        int $currentTotal,
+        string $suffix,
+        ?string $baselineCommit,
+        int $commitsBehindTarget,
+    ): bool {
+        if ($baselinePercentage === null) {
+            $output->writeln(sprintf(
+                '<info>%s:</info> <options=bold>%.2f%%</> (%d/%d %s%s) — <comment>no baseline note found</comment>',
+                $label,
+                $currentPercentage,
+                $currentCount,
+                $currentTotal,
+                $unit,
+                $suffix,
+            ));
+
+            return false;
+        }
+
+        $delta = $percentageDelta ?? 0.0;
+        $baselineRef = $this->style->formatBaselineReference($baselineCommit, $commitsBehindTarget);
+        if ($delta === 0.0) {
+            $output->writeln(sprintf(
+                '<info>%s:</info> <options=bold>%.2f%%</> (<fg=gray>unchanged</> vs %s | %d/%d %s%s)',
+                $label,
+                $currentPercentage,
+                $baselineRef,
+                $currentCount,
+                $currentTotal,
+                $unit,
+                $suffix,
+            ));
+
+            return true;
+        }
+
+        $output->writeln(sprintf(
+            '<info>%s:</info> %.2f%% ➔ <options=bold>%.2f%%</> (%s vs %s | %d/%d %s%s)',
+            $label,
+            $baselinePercentage,
+            $currentPercentage,
+            $this->style->formatColoredPercentDelta($delta),
+            $baselineRef,
+            $currentCount,
+            $currentTotal,
+            $unit,
+            $suffix,
+        ));
+
+        return true;
     }
 
     /**
-     * @param array<string, ItemDiff> $changedItems
+     * @param list<list<string>> $rows
      */
-    private function renderCoverageTable(array $changedItems, OutputInterface $output, float $newFileCoverageThreshold = 0.0): void
+    private function renderPercentageTable(OutputInterface $output, string $countHeader, array $rows): void
     {
         $output->writeln('');
         $table = new Table($output);
-        $table->setHeaders(['Status', 'Class / File', 'Baseline', 'Current', 'Delta', 'Statements']);
+        $table->setHeaders(['Status', 'Class / File', 'Baseline', 'Current', 'Delta', $countHeader]);
+        $table->setRows($rows);
+        $table->render();
+    }
 
-        $sortedItems = array_values($changedItems);
-        usort(
-            $sortedItems,
-            static fn (ItemDiff $a, ItemDiff $b): int => $a->reportSortKey($newFileCoverageThreshold)
-                <=> $b->reportSortKey($newFileCoverageThreshold),
+    /**
+     * @return list<string>
+     */
+    private function buildCoverageRow(ItemDiff $itemDiff, float $newFileCoverageThreshold): array
+    {
+        $isLowCoverageNew = $itemDiff->isNewWithLowCoverage($newFileCoverageThreshold);
+        $stmtsStr = $this->style->formatCountRatio(
+            $itemDiff->type,
+            $itemDiff->percentageDelta,
+            $itemDiff->baseline?->covered,
+            $itemDiff->baseline?->statements,
+            $itemDiff->current?->covered,
+            $itemDiff->current?->statements,
         );
 
-        foreach ($sortedItems as $itemDiff) {
-            $isLowCoverageNew = $itemDiff->isNewWithLowCoverage($newFileCoverageThreshold);
-            $stmtsStr = $this->formatCountRatio(
-                $itemDiff->type,
-                $itemDiff->percentageDelta,
-                $itemDiff->baseline?->covered,
-                $itemDiff->baseline?->statements,
-                $itemDiff->current?->covered,
-                $itemDiff->current?->statements,
-            );
+        return [
+            $this->style->formatChangeStatus($itemDiff->type, $itemDiff->percentageDelta <=> 0.0, $isLowCoverageNew),
+            $this->style->escape($itemDiff->name),
+            $itemDiff->baseline !== null ? sprintf('%.2f%%', $itemDiff->baseline->percentage) : 'N/A',
+            $itemDiff->current !== null ? sprintf('%.2f%%', $itemDiff->current->percentage) : 'N/A',
+            $this->style->formatItemPercentDelta($itemDiff->type, $itemDiff->percentageDelta, $isLowCoverageNew),
+            $stmtsStr,
+        ];
+    }
 
-            $table->addRow([
-                $this->formatChangeStatus($itemDiff->type, $itemDiff->percentageDelta <=> 0.0, $isLowCoverageNew),
-                $itemDiff->name,
-                $itemDiff->baseline !== null ? sprintf('%.2f%%', $itemDiff->baseline->percentage) : 'N/A',
-                $itemDiff->current !== null ? sprintf('%.2f%%', $itemDiff->current->percentage) : 'N/A',
-                $this->formatItemPercentDelta($itemDiff->type, $itemDiff->percentageDelta, $isLowCoverageNew),
-                $stmtsStr,
-            ]);
-        }
+    /**
+     * @return list<string>
+     */
+    private function buildTypeRow(TypeCoverageItemDiff $itemDiff): array
+    {
+        $declStr = $this->style->formatCountRatio(
+            $itemDiff->type,
+            $itemDiff->percentageDelta,
+            $itemDiff->baseline?->typed,
+            $itemDiff->baseline?->total,
+            $itemDiff->current?->typed,
+            $itemDiff->current?->total,
+        ) . $this->formatItemMixedSuffix($itemDiff);
 
-        $table->render();
+        return [
+            $this->style->formatChangeStatus($itemDiff->type, $this->resolveTypesDirection($itemDiff)),
+            $this->style->escape($itemDiff->name),
+            $itemDiff->baseline !== null ? sprintf('%.2f%%', $itemDiff->baseline->percentage) : 'N/A',
+            $itemDiff->current !== null ? sprintf('%.2f%%', $itemDiff->current->percentage) : 'N/A',
+            $this->formatTypeItemDelta($itemDiff),
+            $declStr,
+        ];
     }
 
     private function renderComplexity(ComplexityDiff $diff, OutputInterface $output): void
@@ -177,14 +283,14 @@ final readonly class ConsoleFormatter
         $maxDelta = $diff->cognitiveMaxDelta ?? 0;
         $avgDelta = $diff->cognitiveAvgDelta ?? 0.0;
         $hotspotsDelta = $diff->cognitiveHotspotsDelta ?? 0;
-        $baselineRef = $this->formatBaselineReference($diff->baselineCommit, $diff->commitsBehindTarget);
+        $baselineRef = $this->style->formatBaselineReference($diff->baselineCommit, $diff->commitsBehindTarget);
 
         if ($maxDelta !== 0) {
             $output->writeln(sprintf(
                 '<info>Cognitive Complexity:</info> max %d ➔ <options=bold>%d</> (%s vs %s | avg %.2f, %d hotspots)',
                 $diff->baseline?->project->cognitive->max ?? 0,
                 $project->cognitive->max,
-                $this->formatColoredIntDelta($maxDelta, lowerIsBetter: true),
+                $this->style->formatColoredIntDelta($maxDelta, lowerIsBetter: true),
                 $baselineRef,
                 $project->cognitive->avg,
                 $project->cognitive->hotspots ?? 0,
@@ -195,7 +301,7 @@ final readonly class ConsoleFormatter
 
         $deltaText = ($avgDelta === 0.0 && $hotspotsDelta === 0)
             ? '<fg=gray>unchanged</>'
-            : $this->formatFlatMaxComplexityDelta($avgDelta, $hotspotsDelta);
+            : $this->style->formatFlatMaxComplexityDelta($avgDelta, $hotspotsDelta);
 
         $output->writeln(sprintf(
             '<info>Cognitive Complexity:</info> max <options=bold>%d</> (%s vs %s | avg %.2f, %d hotspots)',
@@ -218,7 +324,7 @@ final readonly class ConsoleFormatter
                 '<info>Cyclomatic Complexity:</info> max %d ➔ <options=bold>%d</> (%s | avg %.2f, %d methods)',
                 $diff->baseline?->project->cyclomatic->max ?? 0,
                 $project->cyclomatic->max,
-                $this->formatColoredIntDelta($maxDelta, lowerIsBetter: true),
+                $this->style->formatColoredIntDelta($maxDelta, lowerIsBetter: true),
                 $project->cyclomatic->avg,
                 $project->methods,
             ));
@@ -228,7 +334,7 @@ final readonly class ConsoleFormatter
 
         $deltaText = $avgDelta === 0.0
             ? '<fg=gray>unchanged</>'
-            : $this->formatFlatMaxComplexityDelta($avgDelta);
+            : $this->style->formatFlatMaxComplexityDelta($avgDelta);
 
         $output->writeln(sprintf(
             '<info>Cyclomatic Complexity:</info> max <options=bold>%d</> (%s | avg %.2f, %d methods)',
@@ -248,7 +354,7 @@ final readonly class ConsoleFormatter
         $table = new Table($output);
         $table->setHeaders(['Status', 'Class / File', 'Cognitive (Max/Tot)', 'Cyclomatic (Max/Tot)', 'Delta']);
 
-        foreach ($changedItems as $itemDiff) {
+        foreach ($this->sorter->sortComplexityItems($changedItems) as $itemDiff) {
             $table->addRow($this->buildComplexityRow($itemDiff));
         }
 
@@ -274,14 +380,13 @@ final readonly class ConsoleFormatter
         );
 
         $direction = $this->resolveComplexityDirection($itemDiff);
-        $deltaStr = $this->formatComplexityDelta($itemDiff, $direction === 0);
 
         return [
-            $this->formatChangeStatus($itemDiff->type, $direction),
-            $itemDiff->name,
+            $this->style->formatChangeStatus($itemDiff->type, $direction),
+            $this->style->escape($itemDiff->name),
             $cogStr,
             $cycStr,
-            $deltaStr,
+            $this->formatComplexityDelta($itemDiff),
         ];
     }
 
@@ -296,77 +401,53 @@ final readonly class ConsoleFormatter
 
     private function resolveComplexityDirection(ComplexityItemDiff $itemDiff): int
     {
-        if ($itemDiff->cognitiveMaxDelta === 0 && $itemDiff->cyclomaticMaxDelta === 0 && $itemDiff->cognitiveTotalDelta === 0) {
-            return 0;
+        if ($itemDiff->cognitiveMaxDelta > 0 || $itemDiff->cyclomaticMaxDelta > 0) {
+            return -1;
         }
 
-        $isWorse = $itemDiff->cognitiveMaxDelta > 0
-            || ($itemDiff->cognitiveMaxDelta === 0 && ($itemDiff->cyclomaticMaxDelta > 0 || $itemDiff->cognitiveTotalDelta > 0));
+        if ($itemDiff->cognitiveMaxDelta < 0 || $itemDiff->cyclomaticMaxDelta < 0) {
+            return 1;
+        }
 
-        return $isWorse ? -1 : 1;
+        return 0;
     }
 
-    private function formatComplexityDelta(ComplexityItemDiff $itemDiff, bool $isUnchanged): string
+    private function formatComplexityDelta(ComplexityItemDiff $itemDiff): string
     {
         return match ($itemDiff->type) {
             ItemChangeType::Added => '<fg=green>new</>',
             ItemChangeType::Removed => '<fg=yellow>removed</>',
-            ItemChangeType::Modified => match (true) {
-                $isUnchanged => '<fg=gray>unchanged</>',
-                $itemDiff->cognitiveMaxDelta !== 0 => $this->formatColoredIntDelta($itemDiff->cognitiveMaxDelta, lowerIsBetter: true),
-                $itemDiff->cognitiveTotalDelta !== 0 => 'tot ' . $this->formatColoredIntDelta($itemDiff->cognitiveTotalDelta, lowerIsBetter: true),
-                default => 'cyc ' . $this->formatColoredIntDelta($itemDiff->cyclomaticMaxDelta, lowerIsBetter: true),
-            },
+            ItemChangeType::Modified => $this->formatModifiedComplexityDelta($itemDiff),
         };
     }
 
-    private function renderTypes(TypeCoverageDiff $diff, OutputInterface $output): void
+    private function formatModifiedComplexityDelta(ComplexityItemDiff $itemDiff): string
     {
-        $project = $diff->current->project;
-        $mixedSuffix = $this->formatMixedSuffix($project->mixed, $diff->projectMixedDelta);
+        if ($itemDiff->cognitiveMaxDelta !== 0 || $itemDiff->cyclomaticMaxDelta !== 0) {
+            $parts = [];
+            if ($itemDiff->cognitiveMaxDelta !== 0) {
+                $parts[] = $this->style->formatColoredIntDelta($itemDiff->cognitiveMaxDelta, lowerIsBetter: true);
+            }
+            if ($itemDiff->cyclomaticMaxDelta !== 0) {
+                $parts[] = 'cyc ' . $this->style->formatColoredIntDelta($itemDiff->cyclomaticMaxDelta, lowerIsBetter: true);
+            }
 
-        if ($diff->baseline === null) {
-            $output->writeln(sprintf(
-                '<info>Type Coverage:</info> <options=bold>%.2f%%</> (%d/%d declarations%s) — <comment>no baseline note found</comment>',
-                $project->percentage,
-                $project->typed,
-                $project->total,
-                $mixedSuffix,
-            ));
-
-            return;
+            return implode(', ', $parts);
         }
 
-        $percentageDelta = $diff->projectPercentageDelta ?? 0.0;
-        if ($percentageDelta === 0.0) {
-            $output->writeln(sprintf(
-                '<info>Type Coverage:</info> <options=bold>%.2f%%</> (<fg=gray>unchanged</> vs %s | %d/%d declarations%s)',
-                $project->percentage,
-                $this->formatBaselineReference($diff->baselineCommit, $diff->commitsBehindTarget),
-                $project->typed,
-                $project->total,
-                $mixedSuffix,
-            ));
-        } else {
-            $output->writeln(sprintf(
-                '<info>Type Coverage:</info> %.2f%% ➔ <options=bold>%.2f%%</> (%s vs %s | %d/%d declarations%s)',
-                $diff->baseline->project->percentage,
-                $project->percentage,
-                $this->formatColoredPercentDelta($percentageDelta),
-                $this->formatBaselineReference($diff->baselineCommit, $diff->commitsBehindTarget),
-                $project->typed,
-                $project->total,
-                $mixedSuffix,
-            ));
+        if ($itemDiff->cognitiveTotalDelta !== 0 || $itemDiff->cyclomaticTotalDelta !== 0) {
+            $parts = [];
+            if ($itemDiff->cognitiveTotalDelta !== 0) {
+                $parts[] = sprintf('tot %s%d', $itemDiff->cognitiveTotalDelta > 0 ? '+' : '', $itemDiff->cognitiveTotalDelta);
+            }
+            if ($itemDiff->cyclomaticTotalDelta !== 0) {
+                $parts[] = sprintf('cyc tot %s%d', $itemDiff->cyclomaticTotalDelta > 0 ? '+' : '', $itemDiff->cyclomaticTotalDelta);
+            }
+
+            return sprintf('<fg=gray>%s</>', implode(', ', $parts));
         }
 
-        if ($diff->changedItems === []) {
-            $output->writeln('No item-level type coverage changes.');
-
-            return;
-        }
-
-        $this->renderTypesTable($diff->changedItems, $output);
+        return '<fg=gray>unchanged</>';
     }
 
     private function renderDebt(DebtDiff $diff, OutputInterface $output): void
@@ -384,11 +465,12 @@ final readonly class ConsoleFormatter
         }
 
         $delta = $diff->projectDelta ?? 0;
+        $baselineRef = $this->style->formatBaselineReference($diff->baselineCommit, $diff->commitsBehindTarget);
         if ($delta === 0) {
             $output->writeln(sprintf(
                 '<info>Baseline Debt:</info> <options=bold>%d</> (<fg=gray>unchanged</> vs %s | %s)',
                 $diff->current->total,
-                $this->formatBaselineReference($diff->baselineCommit, $diff->commitsBehindTarget),
+                $baselineRef,
                 $toolsSuffix,
             ));
         } else {
@@ -396,8 +478,8 @@ final readonly class ConsoleFormatter
                 '<info>Baseline Debt:</info> %d ➔ <options=bold>%d</> (%s vs %s | %s)',
                 $diff->baseline->total,
                 $diff->current->total,
-                $this->formatColoredIntDelta($delta, lowerIsBetter: true),
-                $this->formatBaselineReference($diff->baselineCommit, $diff->commitsBehindTarget),
+                $this->style->formatColoredIntDelta($delta, lowerIsBetter: true),
+                $baselineRef,
                 $toolsSuffix,
             ));
         }
@@ -419,7 +501,7 @@ final readonly class ConsoleFormatter
 
         $parts = [];
         foreach ($diff->current->tools as $tool => $summary) {
-            $parts[] = sprintf('%s: %d', $tool, $summary->total);
+            $parts[] = sprintf('%s: %d', $this->style->escape($tool), $summary->total);
         }
 
         return implode(', ', $parts);
@@ -434,13 +516,7 @@ final readonly class ConsoleFormatter
         $table = new Table($output);
         $table->setHeaders(['Status', 'Class / File', 'Baseline', 'Current', 'Delta']);
 
-        $sortedItems = array_values($changedItems);
-        usort(
-            $sortedItems,
-            static fn (DebtItemDiff $a, DebtItemDiff $b): int => [-$a->delta, $a->name] <=> [-$b->delta, $b->name],
-        );
-
-        foreach ($sortedItems as $itemDiff) {
+        foreach ($this->sorter->sortDebtItems($changedItems) as $itemDiff) {
             $table->addRow($this->buildDebtRow($itemDiff));
         }
 
@@ -454,10 +530,10 @@ final readonly class ConsoleFormatter
     {
         return [
             $this->formatDebtChangeStatus($itemDiff, 0 <=> $itemDiff->delta),
-            $itemDiff->name,
+            $this->style->escape($itemDiff->name),
             (string) ($itemDiff->baseline ?? 0),
             (string) ($itemDiff->current ?? 0),
-            $this->formatColoredIntDelta($itemDiff->delta, lowerIsBetter: true),
+            $this->style->formatColoredIntDelta($itemDiff->delta, lowerIsBetter: true),
         ];
     }
 
@@ -466,40 +542,8 @@ final readonly class ConsoleFormatter
         return match ($itemDiff->type) {
             ItemChangeType::Added => '<fg=red>NEW DEBT</>',
             ItemChangeType::Removed => '<fg=green>CLEARED</>',
-            ItemChangeType::Modified => $this->formatChangeStatus($itemDiff->type, $direction),
+            ItemChangeType::Modified => $this->style->formatChangeStatus($itemDiff->type, $direction),
         };
-    }
-
-    /**
-     * @param array<string, TypeCoverageItemDiff> $changedItems
-     */
-    private function renderTypesTable(array $changedItems, OutputInterface $output): void
-    {
-        $output->writeln('');
-        $table = new Table($output);
-        $table->setHeaders(['Status', 'Class / File', 'Baseline', 'Current', 'Delta', 'Declarations']);
-
-        foreach ($changedItems as $itemDiff) {
-            $declStr = $this->formatCountRatio(
-                $itemDiff->type,
-                $itemDiff->percentageDelta,
-                $itemDiff->baseline?->typed,
-                $itemDiff->baseline?->total,
-                $itemDiff->current?->typed,
-                $itemDiff->current?->total,
-            ) . $this->formatItemMixedSuffix($itemDiff);
-
-            $table->addRow([
-                $this->formatChangeStatus($itemDiff->type, $this->resolveTypesDirection($itemDiff)),
-                $itemDiff->name,
-                $itemDiff->baseline !== null ? sprintf('%.2f%%', $itemDiff->baseline->percentage) : 'N/A',
-                $itemDiff->current !== null ? sprintf('%.2f%%', $itemDiff->current->percentage) : 'N/A',
-                $this->formatTypeItemDelta($itemDiff),
-                $declStr,
-            ]);
-        }
-
-        $table->render();
     }
 
     private function formatMixedSuffix(?int $mixed, ?int $mixedDelta = null): string
@@ -510,7 +554,7 @@ final readonly class ConsoleFormatter
         }
 
         if ($mixedDelta !== null && $mixedDelta !== 0) {
-            return sprintf(' | %d mixed (%s)', $mixedCount, $this->formatColoredIntDelta($mixedDelta, lowerIsBetter: true));
+            return sprintf(' | %d mixed (%s)', $mixedCount, $this->style->formatColoredIntDelta($mixedDelta, lowerIsBetter: true));
         }
 
         return sprintf(' | %d mixed', $mixedCount);
@@ -537,10 +581,10 @@ final readonly class ConsoleFormatter
             && $itemDiff->mixedDelta !== null
             && $itemDiff->mixedDelta !== 0
         ) {
-            return 'mixed ' . $this->formatColoredIntDelta($itemDiff->mixedDelta, lowerIsBetter: true);
+            return 'mixed ' . $this->style->formatColoredIntDelta($itemDiff->mixedDelta, lowerIsBetter: true);
         }
 
-        return $this->formatItemPercentDelta($itemDiff->type, $itemDiff->percentageDelta);
+        return $this->style->formatItemPercentDelta($itemDiff->type, $itemDiff->percentageDelta);
     }
 
     private function formatItemMixedSuffix(TypeCoverageItemDiff $itemDiff): string
@@ -565,106 +609,5 @@ final readonly class ConsoleFormatter
         $hotspotsSuffix = ($hotspots ?? 0) > 0 ? sprintf(' (%d hotspots)', $hotspots) : '';
 
         return sprintf(' | Max CRAP %.2f%s', $maxCrap, $hotspotsSuffix);
-    }
-
-    private function formatBaselineReference(?string $baselineCommit, int $commitsBehind): string
-    {
-        $shortCommit = $baselineCommit !== null ? substr($baselineCommit, 0, 7) : 'unknown';
-        $behindNote = $commitsBehind > 0
-            ? sprintf(' (%d commit%s behind target)', $commitsBehind, $commitsBehind === 1 ? '' : 's')
-            : '';
-
-        return sprintf('<comment>%s</comment>%s', $shortCommit, $behindNote);
-    }
-
-    private function formatCountRatio(
-        ItemChangeType $type,
-        float $percentageDelta,
-        ?int $baseCount,
-        ?int $baseTotal,
-        ?int $currCount,
-        ?int $currTotal,
-    ): string {
-        if ($currCount === null || $currTotal === null) {
-            return sprintf('was %d/%d', $baseCount ?? 0, $baseTotal ?? 0);
-        }
-
-        if (
-            $type === ItemChangeType::Modified
-            && $percentageDelta === 0.0
-            && $baseCount !== null
-            && $baseTotal !== null
-            && ($baseCount !== $currCount || $baseTotal !== $currTotal)
-        ) {
-            return sprintf('%d/%d → %d/%d', $baseCount, $baseTotal, $currCount, $currTotal);
-        }
-
-        return sprintf('%d/%d', $currCount, $currTotal);
-    }
-
-    private function formatChangeStatus(ItemChangeType $type, int $direction, bool $isWarning = false): string
-    {
-        return match ($type) {
-            ItemChangeType::Added => $isWarning ? '<fg=yellow>NEW (LOW)</>' : '<fg=green>NEW</>',
-            ItemChangeType::Removed => '<fg=yellow>REMOVED</>',
-            ItemChangeType::Modified => match (true) {
-                $direction < 0 => '<fg=red>CHANGED</>',
-                $direction > 0 => '<fg=green>CHANGED</>',
-                default => '<fg=gray>UNCHANGED</>',
-            },
-        };
-    }
-
-    private function formatItemPercentDelta(ItemChangeType $type, float $delta, bool $isWarning = false): string
-    {
-        return match ($type) {
-            ItemChangeType::Added => $isWarning ? '<fg=yellow>low</>' : '<fg=green>new</>',
-            ItemChangeType::Removed => '<fg=yellow>removed</>',
-            ItemChangeType::Modified => $this->formatColoredPercentDelta($delta),
-        };
-    }
-
-    private function formatColoredPercentDelta(float $delta): string
-    {
-        if ($delta > 0.0) {
-            return sprintf('<fg=green>+%.2f%%</>', $delta);
-        }
-
-        if ($delta < 0.0) {
-            return sprintf('<fg=red>%.2f%%</>', $delta);
-        }
-
-        return '<fg=gray>unchanged</>';
-    }
-
-    private function formatFlatMaxComplexityDelta(float $avgDelta, int $hotspotsDelta = 0): string
-    {
-        $parts = [];
-        if ($avgDelta !== 0.0) {
-            $parts[] = 'avg ' . $this->formatColoredFloatDelta($avgDelta, lowerIsBetter: true);
-        }
-        if ($hotspotsDelta !== 0) {
-            $parts[] = 'hotspots ' . $this->formatColoredIntDelta($hotspotsDelta, lowerIsBetter: true);
-        }
-
-        return implode(', ', $parts);
-    }
-
-    private function formatColoredFloatDelta(float $delta, bool $lowerIsBetter = false): string
-    {
-        $isGood = $lowerIsBetter ? $delta < 0.0 : $delta > 0.0;
-        $color = $isGood ? 'green' : 'red';
-        $sign = $delta > 0.0 ? '+' : '';
-
-        return sprintf('<fg=%s>%s%.2f</>', $color, $sign, $delta);
-    }
-
-    private function formatColoredIntDelta(int $delta, bool $lowerIsBetter = false): string
-    {
-        $isGood = $lowerIsBetter ? $delta < 0 : $delta > 0;
-        $color = $isGood ? 'green' : 'red';
-        $sign = $delta > 0 ? '+' : '';
-
-        return sprintf('<fg=%s>%s%d</>', $color, $sign, $delta);
     }
 }

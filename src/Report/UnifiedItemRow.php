@@ -122,7 +122,8 @@ final readonly class UnifiedItemRow
 
         return $this->sectionIsAbsentOrAdded($this->coverageDiff?->type, $this->currentCoverage !== null)
             && $this->sectionIsAbsentOrAdded($this->complexityDiff?->type, $this->currentComplexity !== null)
-            && $this->sectionIsAbsentOrAdded($this->typesDiff?->type, $this->currentTypes !== null);
+            && $this->sectionIsAbsentOrAdded($this->typesDiff?->type, $this->currentTypes !== null)
+            && $this->sectionIsAbsentOrAdded($this->debtDiff?->type, $this->currentDebt !== null);
     }
 
     private function sectionIsAbsentOrAdded(?ItemChangeType $diffType, bool $hasCurrent): bool
@@ -135,13 +136,14 @@ final readonly class UnifiedItemRow
     }
 
     /**
-     * @return array{int, int, float, float, int, float, int, string}
+     * @return array{int, int, float, float, int, int, float, int, string}
      */
     public function sortKey(float $newFileCoverageThreshold = 0.0): array
     {
         $regressions = $this->regressionCount();
         $covDelta = $this->modifiedCoverageDelta();
         $typeDelta = $this->modifiedTypesDelta();
+        $mixedDelta = $this->modifiedMixedDelta();
         $crapDelta = $this->modifiedCrapDelta();
         $debtDelta = $this->debtDelta();
 
@@ -151,6 +153,7 @@ final readonly class UnifiedItemRow
                 -$regressions,
                 min(0.0, $covDelta),
                 min(0.0, $typeDelta),
+                -max(0, $mixedDelta),
                 -$this->worstComplexityIncrease(),
                 -max(0.0, $crapDelta),
                 -max(0, $debtDelta),
@@ -159,11 +162,11 @@ final readonly class UnifiedItemRow
         }
 
         if ($this->coverageDiff?->isNewWithLowCoverage($newFileCoverageThreshold) === true) {
-            return [1, 0, $this->currentCoverage->percentage ?? 0.0, 0.0, 0, 0.0, 0, $this->name];
+            return [1, 0, $this->currentCoverage->percentage ?? 0.0, 0.0, 0, 0, 0.0, 0, $this->name];
         }
 
         if ($this->isAdded()) {
-            return [2, 0, 0.0, 0.0, -($this->currentComplexity?->cognitive->max ?? 0), 0.0, 0, $this->name];
+            return [2, 0, 0.0, 0.0, 0, -($this->currentComplexity?->cognitive->max ?? 0), 0.0, 0, $this->name];
         }
 
         if ($this->hasImprovement()) {
@@ -172,6 +175,7 @@ final readonly class UnifiedItemRow
                 0,
                 -max(0.0, $covDelta),
                 -max(0.0, $typeDelta),
+                min(0, $mixedDelta),
                 $this->bestComplexityReduction(),
                 min(0.0, $crapDelta),
                 min(0, $debtDelta),
@@ -180,14 +184,14 @@ final readonly class UnifiedItemRow
         }
 
         if ($this->isRemovedEverywhere()) {
-            return [6, 0, 0.0, 0.0, 0, 0.0, 0, $this->name];
+            return [6, 0, 0.0, 0.0, 0, 0, 0.0, 0, $this->name];
         }
 
         if ($this->isRemoved()) {
-            return [5, 0, 0.0, 0.0, 0, 0.0, 0, $this->name];
+            return [5, 0, 0.0, 0.0, 0, 0, 0.0, 0, $this->name];
         }
 
-        return [4, 0, 0.0, 0.0, 0, 0.0, 0, $this->name];
+        return [4, 0, 0.0, 0.0, 0, 0, 0.0, 0, $this->name];
     }
 
     private function modifiedCoverageDelta(): float

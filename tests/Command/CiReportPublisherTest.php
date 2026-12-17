@@ -22,10 +22,17 @@ use Sebb\QualityNotes\Diff\QualityDiff;
 use Sebb\QualityNotes\Diff\QualityGates;
 use Sebb\QualityNotes\Report\CodeQualityFindingCollector;
 use Sebb\QualityNotes\Report\ConsoleFormatter;
+use Sebb\QualityNotes\Report\ConsoleStyleHelper;
 use Sebb\QualityNotes\Report\GitHubAnnotationsFormatter;
 use Sebb\QualityNotes\Report\GitLabCodeQualityFormatter;
+use Sebb\QualityNotes\Report\MarkdownCoverageOnlyFormatter;
 use Sebb\QualityNotes\Report\MarkdownFormatter;
+use Sebb\QualityNotes\Report\MarkdownPrimitives;
+use Sebb\QualityNotes\Report\MarkdownSummaryFormatter;
+use Sebb\QualityNotes\Report\MarkdownUnifiedCellFormatter;
+use Sebb\QualityNotes\Report\MarkdownUnifiedTableFormatter;
 use Sebb\QualityNotes\Report\ReportFileWriter;
+use Sebb\QualityNotes\Report\ReportItemSorter;
 use Sebb\QualityNotes\Report\SarifFormatter;
 use Sebb\QualityNotes\Report\UnifiedItemTableBuilder;
 use Sebb\QualityNotes\Snapshot\ItemLocation;
@@ -247,9 +254,20 @@ final class CiReportPublisherTest extends TestCase
             }
         };
 
+        $sorter = new ReportItemSorter();
+        $markdownPrimitives = new MarkdownPrimitives();
+
         return new CiReportPublisher(
-            new ConsoleFormatter(),
-            new MarkdownFormatter(new UnifiedItemTableBuilder()),
+            new ConsoleFormatter(new ConsoleStyleHelper(), $sorter),
+            new MarkdownFormatter(
+                new MarkdownCoverageOnlyFormatter($markdownPrimitives, $sorter),
+                new MarkdownSummaryFormatter($markdownPrimitives),
+                new MarkdownUnifiedTableFormatter(
+                    new UnifiedItemTableBuilder(),
+                    new MarkdownUnifiedCellFormatter($markdownPrimitives),
+                    $markdownPrimitives,
+                ),
+            ),
             new GitHubAnnotationsFormatter($collector),
             new FindingReportExporter(
                 new GitLabCodeQualityFormatter($collector),

@@ -92,19 +92,55 @@ final readonly class GitHubAnnotationsFormatter
         }
 
         $changedItemKeys = [];
-        $changedPaths = [];
+        $changedAnyPaths = [];
+        $changedFileLevelPaths = [];
 
-        $this->collectSectionChangedTargets($diff->coverage->changedItems ?? [], $diff->metadata, $changedItemKeys, $changedPaths);
-        $this->collectSectionChangedTargets($diff->complexity->changedItems ?? [], $diff->metadata, $changedItemKeys, $changedPaths);
-        $this->collectSectionChangedTargets($diff->types->changedItems ?? [], $diff->metadata, $changedItemKeys, $changedPaths);
-        $this->collectSectionChangedTargets($diff->debt->changedItems ?? [], $diff->metadata, $changedItemKeys, $changedPaths);
+        $this->collectSectionChangedTargets($diff->coverage->changedItems ?? [], $diff->metadata, $changedItemKeys, $changedAnyPaths, $changedFileLevelPaths);
+        $this->collectSectionChangedTargets($diff->complexity->changedItems ?? [], $diff->metadata, $changedItemKeys, $changedAnyPaths, $changedFileLevelPaths);
+        $this->collectSectionChangedTargets($diff->types->changedItems ?? [], $diff->metadata, $changedItemKeys, $changedAnyPaths, $changedFileLevelPaths);
+        $this->collectSectionChangedTargets($diff->debt->changedItems ?? [], $diff->metadata, $changedItemKeys, $changedAnyPaths, $changedFileLevelPaths);
 
         return array_values(array_filter(
             $findings,
-            static fn (CodeQualityFinding $finding): bool => $finding->scope === CodeQualityFindingScope::DiffRegression
-                || ($finding->itemKey !== null && isset($changedItemKeys[$finding->itemKey]))
-                || isset($changedPaths[$finding->path]),
+            static fn (CodeQualityFinding $finding): bool => self::isFindingEligible(
+                $finding,
+                $changedItemKeys,
+                $changedAnyPaths,
+                $changedFileLevelPaths,
+            ),
         ));
+    }
+
+    /**
+     * @param array<string, true> $changedItemKeys
+     * @param array<string, true> $changedAnyPaths
+     * @param array<string, true> $changedFileLevelPaths
+     */
+    private static function isFindingEligible(
+        CodeQualityFinding $finding,
+        array $changedItemKeys,
+        array $changedAnyPaths,
+        array $changedFileLevelPaths,
+    ): bool {
+        if ($finding->scope === CodeQualityFindingScope::DiffRegression) {
+            return true;
+        }
+
+        if ($finding->itemKey !== null && isset($changedItemKeys[$finding->itemKey])) {
+            return true;
+        }
+
+        if ($finding->itemKey === null || self::isFilePathKey($finding->itemKey, $finding->path)) {
+            return isset($changedAnyPaths[$finding->path]);
+        }
+
+        return isset($changedFileLevelPaths[$finding->path]);
+    }
+
+    private static function isFilePathKey(string $itemKey, string $normalizedPath): bool
+    {
+        return !str_contains($itemKey, '\\')
+            && CodeQualityFindingCollector::normalizeRepositoryPath($itemKey) === $normalizedPath;
     }
 
     private function hasBaseline(QualityDiff $diff): bool
@@ -118,13 +154,15 @@ final readonly class GitHubAnnotationsFormatter
     /**
      * @param array<string, ItemDiff|ComplexityItemDiff|TypeCoverageItemDiff|DebtItemDiff> $changedItems
      * @param array<string, true>                                                          $changedItemKeys
-     * @param array<string, true>                                                          $changedPaths
+     * @param array<string, true>                                                          $changedAnyPaths
+     * @param array<string, true>                                                          $changedFileLevelPaths
      */
     private function collectSectionChangedTargets(
         array $changedItems,
         SourceMetadata $metadata,
         array &$changedItemKeys,
-        array &$changedPaths,
+        array &$changedAnyPaths,
+        array &$changedFileLevelPaths,
     ): void {
         foreach ($changedItems as $itemDiff) {
             if ($itemDiff->type === ItemChangeType::Removed) {
@@ -138,8 +176,13 @@ final readonly class GitHubAnnotationsFormatter
             }
 
             $normalizedPath = CodeQualityFindingCollector::normalizeRepositoryPath($location->path);
-            if ($normalizedPath !== null) {
-                $changedPaths[$normalizedPath] = true;
+            if ($normalizedPath === null) {
+                continue;
+            }
+
+            $changedAnyPaths[$normalizedPath] = true;
+            if (self::isFilePathKey($itemDiff->name, $normalizedPath)) {
+                $changedFileLevelPaths[$normalizedPath] = true;
             }
         }
     }

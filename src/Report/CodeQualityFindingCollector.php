@@ -11,7 +11,9 @@ use Sebb\QualityNotes\Diff\ItemChangeType;
 use Sebb\QualityNotes\Diff\ItemDiff;
 use Sebb\QualityNotes\Diff\QualityDiff;
 use Sebb\QualityNotes\Diff\TypeCoverageItemDiff;
+use Sebb\QualityNotes\Snapshot\ItemLocation;
 use Sebb\QualityNotes\Snapshot\MethodHotspot;
+use Sebb\QualityNotes\Snapshot\SourceMetadata;
 
 final readonly class CodeQualityFindingCollector
 {
@@ -172,18 +174,12 @@ final readonly class CodeQualityFindingCollector
                 continue;
             }
 
-            $location = $diff->metadata->resolveLocation($itemDiff->name);
+            $location = $this->resolveNormalizedLocation($diff->metadata, $itemDiff->name, $skippedNonRelativePaths);
             if ($location === null) {
                 continue;
             }
 
-            $path = self::normalizeRepositoryPath($location->path);
-            if ($path === null) {
-                ++$skippedNonRelativePaths;
-                continue;
-            }
-
-            $findings[] = $this->buildCoverageFinding($itemDiff, $path, $location->line, $newFileCoverageThreshold, $seedCounts);
+            $findings[] = $this->buildCoverageFinding($itemDiff, $location->path, $location->line, $newFileCoverageThreshold, $seedCounts);
         }
 
         return $findings;
@@ -291,25 +287,18 @@ final readonly class CodeQualityFindingCollector
             return [];
         }
 
-        $location = $diff->metadata->resolveLocation($itemDiff->name);
+        $location = $this->resolveNormalizedLocation($diff->metadata, $itemDiff->name, $skippedNonRelativePaths);
         if ($location === null) {
-            return [];
-        }
-
-        $path = self::normalizeRepositoryPath($location->path);
-        if ($path === null) {
-            ++$skippedNonRelativePaths;
-
             return [];
         }
 
         $findings = [];
         if ($hasPercentageDrop) {
-            $findings[] = $this->buildTypeCoverageRegressionFinding($itemDiff, $path, $location->line, $seedCounts);
+            $findings[] = $this->buildTypeCoverageRegressionFinding($itemDiff, $location->path, $location->line, $seedCounts);
         }
 
         if ($hasMixedIncrease) {
-            $findings[] = $this->buildMixedTypeIncreaseFinding($itemDiff, $path, $location->line, $seedCounts);
+            $findings[] = $this->buildMixedTypeIncreaseFinding($itemDiff, $location->path, $location->line, $seedCounts);
         }
 
         return $findings;
@@ -397,21 +386,35 @@ final readonly class CodeQualityFindingCollector
                 continue;
             }
 
-            $location = $diff->metadata->resolveLocation($itemDiff->name);
+            $location = $this->resolveNormalizedLocation($diff->metadata, $itemDiff->name, $skippedNonRelativePaths);
             if ($location === null) {
                 continue;
             }
 
-            $path = self::normalizeRepositoryPath($location->path);
-            if ($path === null) {
-                ++$skippedNonRelativePaths;
-                continue;
-            }
-
-            $findings[] = $this->buildDebtIncreaseFinding($itemDiff, $checkName, $path, $location->line, $seedCounts);
+            $findings[] = $this->buildDebtIncreaseFinding($itemDiff, $checkName, $location->path, $location->line, $seedCounts);
         }
 
         return $findings;
+    }
+
+    private function resolveNormalizedLocation(
+        SourceMetadata $metadata,
+        string $itemKey,
+        int &$skippedNonRelativePaths,
+    ): ?ItemLocation {
+        $location = $metadata->resolveLocation($itemKey);
+        if ($location === null) {
+            return null;
+        }
+
+        $path = self::normalizeRepositoryPath($location->path);
+        if ($path === null) {
+            ++$skippedNonRelativePaths;
+
+            return null;
+        }
+
+        return new ItemLocation($path, $location->line);
     }
 
     /**
