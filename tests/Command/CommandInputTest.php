@@ -48,6 +48,9 @@ final class CommandInputTest extends TestCase
         self::assertNull($defaultGates->maxDebt);
         self::assertNull($defaultGates->maxDebtIncrease);
         self::assertNull($defaultGates->maxCrap);
+        self::assertNull($defaultGates->maxCrapIncrease);
+        self::assertNull($defaultGates->maxCyclomaticComplexity);
+        self::assertNull($defaultGates->maxCyclomaticIncrease);
         self::assertNull($defaultGates->newFileCoverageThreshold);
 
         $configuredGates = (new QualityGatesInput(
@@ -55,6 +58,8 @@ final class CommandInputTest extends TestCase
             maxDrop: 1.5,
             maxCognitiveComplexity: 15,
             maxComplexityIncrease: 2,
+            maxCyclomaticComplexity: 20,
+            maxCyclomaticIncrease: 1,
             minTypeCoverage: 95.0,
             maxTypeCoverageDrop: 0.5,
             maxMixedTypes: 12,
@@ -62,6 +67,7 @@ final class CommandInputTest extends TestCase
             maxDebt: 10,
             maxDebtIncrease: 1,
             maxCrap: 25.0,
+            maxCrapIncrease: 3.5,
             newFileCoverageThreshold: 70.0,
         ))->toQualityGates();
 
@@ -69,6 +75,8 @@ final class CommandInputTest extends TestCase
         self::assertSame(1.5, $configuredGates->maxDrop);
         self::assertSame(15, $configuredGates->maxCognitiveComplexity);
         self::assertSame(2, $configuredGates->maxComplexityIncrease);
+        self::assertSame(20, $configuredGates->maxCyclomaticComplexity);
+        self::assertSame(1, $configuredGates->maxCyclomaticIncrease);
         self::assertSame(95.0, $configuredGates->minTypeCoverage);
         self::assertSame(0.5, $configuredGates->maxTypeCoverageDrop);
         self::assertSame(12, $configuredGates->maxMixedTypes);
@@ -76,6 +84,7 @@ final class CommandInputTest extends TestCase
         self::assertSame(10, $configuredGates->maxDebt);
         self::assertSame(1, $configuredGates->maxDebtIncrease);
         self::assertSame(25.0, $configuredGates->maxCrap);
+        self::assertSame(3.5, $configuredGates->maxCrapIncrease);
         self::assertSame(70.0, $configuredGates->newFileCoverageThreshold);
     }
 

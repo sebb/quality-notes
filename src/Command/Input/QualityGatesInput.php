@@ -18,6 +18,10 @@ final readonly class QualityGatesInput
         public ?int $maxCognitiveComplexity = null,
         #[Option(description: 'Fail (exit code 1) if max cognitive complexity increases by more than this amount compared to baseline')]
         public ?int $maxComplexityIncrease = null,
+        #[Option(description: 'Fail (exit code 1) if max cyclomatic complexity exceeds this threshold')]
+        public ?int $maxCyclomaticComplexity = null,
+        #[Option(description: 'Fail (exit code 1) if max cyclomatic complexity increases by more than this amount compared to baseline')]
+        public ?int $maxCyclomaticIncrease = null,
         #[Option(description: 'Fail (exit code 1) if overall type coverage percentage is below this threshold')]
         public ?float $minTypeCoverage = null,
         #[Option(description: 'Fail (exit code 1) if overall type coverage drops by more than this percentage compared to baseline')]
@@ -32,6 +36,8 @@ final readonly class QualityGatesInput
         public ?int $maxDebtIncrease = null,
         #[Option(description: 'Fail (exit code 1) if max CRAP index exceeds this threshold')]
         public ?float $maxCrap = null,
+        #[Option(description: 'Fail (exit code 1) if max CRAP index increases by more than this amount compared to baseline')]
+        public ?float $maxCrapIncrease = null,
         #[Option(description: 'Highlight newly added files with coverage below this percentage (default: 0, flags 0% files)')]
         public ?float $newFileCoverageThreshold = null,
     ) {
@@ -43,8 +49,11 @@ final readonly class QualityGatesInput
             failUnder: $this->failUnder,
             maxDrop: $this->maxDrop,
             maxCrap: $this->maxCrap,
+            maxCrapIncrease: $this->maxCrapIncrease,
             maxCognitiveComplexity: $this->maxCognitiveComplexity,
             maxComplexityIncrease: $this->maxComplexityIncrease,
+            maxCyclomaticComplexity: $this->maxCyclomaticComplexity,
+            maxCyclomaticIncrease: $this->maxCyclomaticIncrease,
             minTypeCoverage: $this->minTypeCoverage,
             maxTypeCoverageDrop: $this->maxTypeCoverageDrop,
             newFileCoverageThreshold: $this->newFileCoverageThreshold,

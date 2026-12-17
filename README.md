@@ -124,6 +124,8 @@ In the default `auto` mode, the action:
 | `max-drop` | `''` | Maximum allowed coverage drop compared to baseline |
 | `max-cognitive-complexity` | `''` | Maximum allowed cognitive complexity for any method/function |
 | `max-complexity-increase` | `''` | Maximum allowed increase in max cognitive complexity vs baseline |
+| `max-cyclomatic-complexity` | `''` | Maximum allowed cyclomatic complexity for any method/function |
+| `max-cyclomatic-increase` | `''` | Maximum allowed increase in max cyclomatic complexity vs baseline |
 | `min-type-coverage` | `''` | Minimum required overall type coverage percentage |
 | `max-type-coverage-drop` | `''` | Maximum allowed type coverage drop vs baseline |
 | `max-mixed-types` | `''` | Maximum allowed explicit `mixed` type declarations |
@@ -131,6 +133,7 @@ In the default `auto` mode, the action:
 | `max-debt` | `''` | Maximum allowed total baseline debt |
 | `max-debt-increase` | `''` | Maximum allowed increase in total baseline debt vs baseline |
 | `max-crap` | `''` | Maximum allowed CRAP index for any method |
+| `max-crap-increase` | `''` | Maximum allowed increase in max CRAP index vs baseline |
 | `new-file-coverage-threshold` | `''` | Minimum coverage percentage below which newly added files are highlighted as low coverage (default: `0`, flags `0%` files) |
 | `ref` | `''` | Git notes ref namespace (`refs/notes/<ref>`, defaults to config or `quality`) |
 | `remote` | `''` | Git remote name (defaults to config or `origin`) |
@@ -195,8 +198,11 @@ Discovery & path resolution:
     "failUnder": 80,
     "maxDrop": 0,
     "maxCrap": 30,
+    "maxCrapIncrease": 0,
     "maxCognitiveComplexity": 15,
     "maxComplexityIncrease": 0,
+    "maxCyclomaticComplexity": 20,
+    "maxCyclomaticIncrease": 0,
     "minTypeCoverage": 95,
     "maxTypeCoverageDrop": 0,
     "maxMixedTypes": 0,
@@ -261,6 +267,8 @@ Options:
 - `--max-drop=PERCENT` — Exit with code `1` if coverage drops by more than this percentage vs baseline
 - `--max-cognitive-complexity=MAX` — Exit with code `1` if max cognitive complexity exceeds this threshold
 - `--max-complexity-increase=DELTA` — Exit with code `1` if max cognitive complexity increases by more than this amount vs baseline
+- `--max-cyclomatic-complexity=MAX` — Exit with code `1` if max cyclomatic complexity exceeds this threshold
+- `--max-cyclomatic-increase=DELTA` — Exit with code `1` if max cyclomatic complexity increases by more than this amount vs baseline
 - `--min-type-coverage=PERCENT` — Exit with code `1` if overall type coverage is below this percentage
 - `--max-type-coverage-drop=PERCENT` — Exit with code `1` if type coverage drops by more than this percentage vs baseline
 - `--max-mixed-types=MAX` — Exit with code `1` if explicit `mixed` type declarations exceed this threshold
@@ -268,6 +276,7 @@ Options:
 - `--max-debt=MAX` — Exit with code `1` if total baseline debt exceeds this threshold
 - `--max-debt-increase=DELTA` — Exit with code `1` if total baseline debt increases by more than this amount vs baseline (skipped with a warning when no comparable baseline debt note exists)
 - `--max-crap=MAX` — Exit with code `1` if max CRAP index exceeds this threshold
+- `--max-crap-increase=DELTA` — Exit with code `1` if max CRAP index increases by more than this amount vs baseline
 - `--new-file-coverage-threshold=PERCENT` — Highlight newly added files with coverage below this percentage (default: `0`, flags `0%` files)
 - `--gitlab-codequality=PATH` — Write a GitLab Code Quality (CodeClimate JSON) report to a file
 - `--sarif=PATH` — Write a SARIF 2.1.0 report to a file
@@ -388,7 +397,7 @@ Options:
 - `--gitlab-codequality=PATH` — Write a GitLab Code Quality (CodeClimate JSON) report to a file (cannot be combined with `--mode=record`)
 - `--sarif=PATH` — Write a SARIF 2.1.0 report to a file (cannot be combined with `--mode=record`)
 - `--github-annotations` — Emit GitHub Actions workflow command annotations (`::warning` / `::error`) for quality findings (cannot be combined with `--mode=record`; skipped with a warning on non-GitHub providers)
-- Quality gates: `--fail-under`, `--max-drop`, `--max-cognitive-complexity`, `--max-complexity-increase`, `--min-type-coverage`, `--max-type-coverage-drop`, `--max-mixed-types`, `--max-mixed-types-increase`, `--max-debt`, `--max-debt-increase`, `--max-crap`, and `--new-file-coverage-threshold`
+- Quality gates: `--fail-under`, `--max-drop`, `--max-cognitive-complexity`, `--max-complexity-increase`, `--max-cyclomatic-complexity`, `--max-cyclomatic-increase`, `--min-type-coverage`, `--max-type-coverage-drop`, `--max-mixed-types`, `--max-mixed-types-increase`, `--max-debt`, `--max-debt-increase`, `--max-crap`, `--max-crap-increase`, and `--new-file-coverage-threshold`
 
 Provider environment variables:
 - **GitLab CI:** Uses `GITLAB_CI`, `CI_DEFAULT_BRANCH`, `CI_MERGE_REQUEST_TARGET_BRANCH_NAME`, `CI_MERGE_REQUEST_IID`, `CI_COMMIT_BRANCH`, `CI_API_V4_URL`, `CI_PROJECT_ID`, `CI_PROJECT_URL` / `CI_SERVER_HOST` + `CI_PROJECT_PATH`, `CI_JOB_URL`, `CI_JOB_TOKEN` (note pushes in GitLab 17.2+), and optional `GITLAB_TOKEN` (`api` scope for sticky MR comments, or `write_repository` for pushing notes on older GitLab).
@@ -473,6 +482,8 @@ If your runners mirror container images in a private registry, override the `ima
 | `max_drop` | `''` | Maximum allowed coverage drop compared to baseline |
 | `max_cognitive_complexity` | `''` | Maximum allowed cognitive complexity for any method/function |
 | `max_complexity_increase` | `''` | Maximum allowed increase in max cognitive complexity vs baseline |
+| `max_cyclomatic_complexity` | `''` | Maximum allowed cyclomatic complexity for any method/function |
+| `max_cyclomatic_increase` | `''` | Maximum allowed increase in max cyclomatic complexity vs baseline |
 | `min_type_coverage` | `''` | Minimum required overall type coverage percentage |
 | `max_type_coverage_drop` | `''` | Maximum allowed type coverage drop vs baseline |
 | `max_mixed_types` | `''` | Maximum allowed explicit `mixed` type declarations |
@@ -480,6 +491,7 @@ If your runners mirror container images in a private registry, override the `ima
 | `max_debt` | `''` | Maximum allowed total baseline debt |
 | `max_debt_increase` | `''` | Maximum allowed increase in total baseline debt vs baseline |
 | `max_crap` | `''` | Maximum allowed CRAP index for any method |
+| `max_crap_increase` | `''` | Maximum allowed increase in max CRAP index vs baseline |
 | `new_file_coverage_threshold` | `''` | Minimum coverage percentage below which newly added files are highlighted as low coverage |
 | `ref` | `''` | Git notes ref namespace (`refs/notes/<ref>`, defaults to config or `quality`) |
 | `remote` | `''` | Git remote name (defaults to config or `origin`) |

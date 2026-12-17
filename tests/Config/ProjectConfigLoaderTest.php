@@ -72,8 +72,11 @@ final class ProjectConfigLoaderTest extends TestCase
                 'failUnder' => 85,
                 'maxDrop' => 0.5,
                 'maxCrap' => 25,
+                'maxCrapIncrease' => 2.5,
                 'maxCognitiveComplexity' => 15,
                 'maxComplexityIncrease' => 2,
+                'maxCyclomaticComplexity' => 20,
+                'maxCyclomaticIncrease' => 3,
                 'minTypeCoverage' => 95.5,
                 'maxTypeCoverageDrop' => 1,
                 'newFileCoverageThreshold' => 70,
@@ -115,8 +118,11 @@ final class ProjectConfigLoaderTest extends TestCase
         self::assertSame(85.0, $defaultGates->failUnder);
         self::assertSame(0.5, $defaultGates->maxDrop);
         self::assertSame(25.0, $defaultGates->maxCrap);
+        self::assertSame(2.5, $defaultGates->maxCrapIncrease);
         self::assertSame(15, $defaultGates->maxCognitiveComplexity);
         self::assertSame(2, $defaultGates->maxComplexityIncrease);
+        self::assertSame(20, $defaultGates->maxCyclomaticComplexity);
+        self::assertSame(3, $defaultGates->maxCyclomaticIncrease);
         self::assertSame(95.5, $defaultGates->minTypeCoverage);
         self::assertSame(1.0, $defaultGates->maxTypeCoverageDrop);
         self::assertSame(70.0, $defaultGates->newFileCoverageThreshold);
@@ -127,8 +133,11 @@ final class ProjectConfigLoaderTest extends TestCase
             failUnder: 90.0,
             maxDrop: 0.0,
             maxCrap: 30.0,
+            maxCrapIncrease: 0.0,
             maxCognitiveComplexity: 12,
             maxComplexityIncrease: 0,
+            maxCyclomaticComplexity: 16,
+            maxCyclomaticIncrease: 0,
             minTypeCoverage: 98.0,
             maxTypeCoverageDrop: 0.0,
             newFileCoverageThreshold: 80.0,
@@ -138,8 +147,11 @@ final class ProjectConfigLoaderTest extends TestCase
         self::assertSame(90.0, $overriddenGates->failUnder);
         self::assertSame(0.0, $overriddenGates->maxDrop);
         self::assertSame(30.0, $overriddenGates->maxCrap);
+        self::assertSame(0.0, $overriddenGates->maxCrapIncrease);
         self::assertSame(12, $overriddenGates->maxCognitiveComplexity);
         self::assertSame(0, $overriddenGates->maxComplexityIncrease);
+        self::assertSame(16, $overriddenGates->maxCyclomaticComplexity);
+        self::assertSame(0, $overriddenGates->maxCyclomaticIncrease);
         self::assertSame(98.0, $overriddenGates->minTypeCoverage);
         self::assertSame(0.0, $overriddenGates->maxTypeCoverageDrop);
         self::assertSame(80.0, $overriddenGates->newFileCoverageThreshold);
@@ -333,6 +345,9 @@ final class ProjectConfigLoaderTest extends TestCase
         yield 'invalid strategy' => ['{"strategy": "invalid"}', 'must be "merge-base" or "direct"'];
         yield 'non-object gates' => ['{"gates": ["failUnder"]}', 'must be a JSON object'];
         yield 'non-numeric percentage' => ['{"gates": {"maxDrop": "0"}}', 'must be a number between 0 and 100'];
+        yield 'negative maxCrapIncrease' => ['{"gates": {"maxCrapIncrease": -1}}', 'gates.maxCrapIncrease'];
+        yield 'float maxCyclomaticComplexity' => ['{"gates": {"maxCyclomaticComplexity": 10.5}}', 'gates.maxCyclomaticComplexity'];
+        yield 'negative maxCyclomaticIncrease' => ['{"gates": {"maxCyclomaticIncrease": -1}}', 'gates.maxCyclomaticIncrease'];
         yield 'percentage above 100' => ['{"gates": {"failUnder": 101}}', 'must be between 0 and 100'];
         yield 'negative percentage' => ['{"gates": {"maxDrop": -1}}', 'must be between 0 and 100'];
         yield 'non-numeric maxCrap' => ['{"gates": {"maxCrap": "30"}}', 'must be a non-negative number'];

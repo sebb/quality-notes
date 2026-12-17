@@ -72,6 +72,14 @@ spec:
       type: string
       default: ''
       description: 'Maximum allowed increase in max cognitive complexity vs baseline (optional)'
+    max_cyclomatic_complexity:
+      type: string
+      default: ''
+      description: 'Maximum allowed cyclomatic complexity for any method/function (optional)'
+    max_cyclomatic_increase:
+      type: string
+      default: ''
+      description: 'Maximum allowed increase in max cyclomatic complexity vs baseline (optional)'
     min_type_coverage:
       type: string
       default: ''
@@ -100,6 +108,10 @@ spec:
       type: string
       default: ''
       description: 'Maximum allowed CRAP index for any method (optional)'
+    max_crap_increase:
+      type: string
+      default: ''
+      description: 'Maximum allowed increase in max CRAP index vs baseline (optional)'
     new_file_coverage_threshold:
       type: string
       default: ''
@@ -156,6 +168,8 @@ $[[ inputs.job_name ]]:
     QN_MAX_DROP: $[[ inputs.max_drop ]]
     QN_MAX_COGNITIVE_COMPLEXITY: $[[ inputs.max_cognitive_complexity ]]
     QN_MAX_COMPLEXITY_INCREASE: $[[ inputs.max_complexity_increase ]]
+    QN_MAX_CYCLOMATIC_COMPLEXITY: $[[ inputs.max_cyclomatic_complexity ]]
+    QN_MAX_CYCLOMATIC_INCREASE: $[[ inputs.max_cyclomatic_increase ]]
     QN_MIN_TYPE_COVERAGE: $[[ inputs.min_type_coverage ]]
     QN_MAX_TYPE_COVERAGE_DROP: $[[ inputs.max_type_coverage_drop ]]
     QN_MAX_MIXED_TYPES: $[[ inputs.max_mixed_types ]]
@@ -163,6 +177,7 @@ $[[ inputs.job_name ]]:
     QN_MAX_DEBT: $[[ inputs.max_debt ]]
     QN_MAX_DEBT_INCREASE: $[[ inputs.max_debt_increase ]]
     QN_MAX_CRAP: $[[ inputs.max_crap ]]
+    QN_MAX_CRAP_INCREASE: $[[ inputs.max_crap_increase ]]
     QN_NEW_FILE_COVERAGE_THRESHOLD: $[[ inputs.new_file_coverage_threshold ]]
     QN_REF: $[[ inputs.ref ]]
     QN_REMOTE: $[[ inputs.remote ]]
@@ -277,6 +292,14 @@ $[[ inputs.job_name ]]:
         set -- "$@" --max-complexity-increase="$QN_MAX_COMPLEXITY_INCREASE"
       fi
 
+      if [ -n "${QN_MAX_CYCLOMATIC_COMPLEXITY:-}" ]; then
+        set -- "$@" --max-cyclomatic-complexity="$QN_MAX_CYCLOMATIC_COMPLEXITY"
+      fi
+
+      if [ -n "${QN_MAX_CYCLOMATIC_INCREASE:-}" ]; then
+        set -- "$@" --max-cyclomatic-increase="$QN_MAX_CYCLOMATIC_INCREASE"
+      fi
+
       if [ -n "${QN_MIN_TYPE_COVERAGE:-}" ]; then
         set -- "$@" --min-type-coverage="$QN_MIN_TYPE_COVERAGE"
       fi
@@ -303,6 +326,10 @@ $[[ inputs.job_name ]]:
 
       if [ -n "${QN_MAX_CRAP:-}" ]; then
         set -- "$@" --max-crap="$QN_MAX_CRAP"
+      fi
+
+      if [ -n "${QN_MAX_CRAP_INCREASE:-}" ]; then
+        set -- "$@" --max-crap-increase="$QN_MAX_CRAP_INCREASE"
       fi
 
       if [ -n "${QN_NEW_FILE_COVERAGE_THRESHOLD:-}" ]; then

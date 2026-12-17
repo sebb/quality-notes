@@ -32,8 +32,11 @@ final class QualityGatesTest extends TestCase
             failUnder: 0.0,
             maxDrop: 0.0,
             maxCrap: 0.0,
+            maxCrapIncrease: 0.0,
             maxCognitiveComplexity: 0,
             maxComplexityIncrease: 0,
+            maxCyclomaticComplexity: 0,
+            maxCyclomaticIncrease: 0,
             minTypeCoverage: 0.0,
             maxTypeCoverageDrop: 0.0,
             newFileCoverageThreshold: 0.0,
@@ -48,8 +51,11 @@ final class QualityGatesTest extends TestCase
             failUnder: 100.0,
             maxDrop: 100.0,
             maxCrap: 500.5,
+            maxCrapIncrease: 100.0,
             maxCognitiveComplexity: 100,
             maxComplexityIncrease: 50,
+            maxCyclomaticComplexity: 100,
+            maxCyclomaticIncrease: 50,
             minTypeCoverage: 100.0,
             maxTypeCoverageDrop: 100.0,
             newFileCoverageThreshold: 100.0,
@@ -100,8 +106,14 @@ final class QualityGatesTest extends TestCase
         yield 'maxCrap NAN' => [new QualityGates(maxCrap: NAN), '--max-crap option must be greater than or equal to 0'];
         yield 'maxCrap INF' => [new QualityGates(maxCrap: INF), '--max-crap option must be greater than or equal to 0'];
 
+        yield 'maxCrapIncrease negative' => [new QualityGates(maxCrapIncrease: -0.01), '--max-crap-increase option must be greater than or equal to 0'];
+        yield 'maxCrapIncrease NAN' => [new QualityGates(maxCrapIncrease: NAN), '--max-crap-increase option must be greater than or equal to 0'];
+        yield 'maxCrapIncrease INF' => [new QualityGates(maxCrapIncrease: INF), '--max-crap-increase option must be greater than or equal to 0'];
+
         yield 'maxCognitiveComplexity negative' => [new QualityGates(maxCognitiveComplexity: -1), '--max-cognitive-complexity option must be greater than or equal to 0'];
         yield 'maxComplexityIncrease negative' => [new QualityGates(maxComplexityIncrease: -1), '--max-complexity-increase option must be greater than or equal to 0'];
+        yield 'maxCyclomaticComplexity negative' => [new QualityGates(maxCyclomaticComplexity: -1), '--max-cyclomatic-complexity option must be greater than or equal to 0'];
+        yield 'maxCyclomaticIncrease negative' => [new QualityGates(maxCyclomaticIncrease: -1), '--max-cyclomatic-increase option must be greater than or equal to 0'];
         yield 'maxMixedTypes negative' => [new QualityGates(maxMixedTypes: -1), '--max-mixed-types option must be greater than or equal to 0'];
         yield 'maxMixedTypesIncrease negative' => [new QualityGates(maxMixedTypesIncrease: -1), '--max-mixed-types-increase option must be greater than or equal to 0'];
         yield 'maxDebt negative' => [new QualityGates(maxDebt: -1), '--max-debt option must be greater than or equal to 0'];
@@ -212,8 +224,11 @@ final class QualityGatesTest extends TestCase
             failUnder: 80.0,
             maxDrop: 5.0,
             maxCrap: 20.0,
+            maxCrapIncrease: 5.0,
             maxCognitiveComplexity: 15,
             maxComplexityIncrease: 5,
+            maxCyclomaticComplexity: 8,
+            maxCyclomaticIncrease: 2,
             minTypeCoverage: 80.0,
             maxTypeCoverageDrop: 5.0,
             maxMixedTypes: 4,
@@ -228,8 +243,11 @@ final class QualityGatesTest extends TestCase
             'Coverage (70.00%) is below the required minimum threshold of 80.00%.',
             'Coverage dropped by 20.00% (from 90.00% to 70.00%), which exceeds the maximum allowed drop of 5.00%.',
             'Max CRAP index (42.00) exceeds the maximum allowed threshold of 20.00.',
+            'Max CRAP index increased by 32.00 (from 10.00 to 42.00), which exceeds the maximum allowed increase of 5.00.',
             'Max cognitive complexity (25) exceeds the maximum allowed threshold of 15.',
             'Max cognitive complexity increased by 15 (from 10 to 25), which exceeds the maximum allowed increase of 5.',
+            'Max cyclomatic complexity (10) exceeds the maximum allowed threshold of 8.',
+            'Max cyclomatic complexity increased by 5 (from 5 to 10), which exceeds the maximum allowed increase of 2.',
             'Type coverage (60.00%) is below the required minimum threshold of 80.00%.',
             'Type coverage dropped by 25.00% (from 85.00% to 60.00%), which exceeds the maximum allowed drop of 5.00%.',
             'Mixed type declarations (8) exceed the maximum allowed threshold of 4.',
@@ -306,8 +324,11 @@ final class QualityGatesTest extends TestCase
             failUnder: 85.0,
             maxDrop: 1.0,
             maxCrap: 10.0,
+            maxCrapIncrease: 0.0,
             maxCognitiveComplexity: 10,
             maxComplexityIncrease: 1,
+            maxCyclomaticComplexity: 5,
+            maxCyclomaticIncrease: 0,
             minTypeCoverage: 80.0,
             maxTypeCoverageDrop: 2.0,
             maxMixedTypes: 2,
@@ -326,8 +347,11 @@ final class QualityGatesTest extends TestCase
             failUnder: 80.0,
             maxDrop: 0.0,
             maxCrap: 10.0,
+            maxCrapIncrease: 0.0,
             maxCognitiveComplexity: 10,
             maxComplexityIncrease: 0,
+            maxCyclomaticComplexity: 10,
+            maxCyclomaticIncrease: 0,
             minTypeCoverage: 80.0,
             maxTypeCoverageDrop: 0.0,
             maxMixedTypes: 2,
@@ -436,8 +460,37 @@ final class QualityGatesTest extends TestCase
         self::assertSame([], $zeroToleranceGates->evaluateAll(new QualityDiff()));
         self::assertFalse($zeroToleranceGates->isMissingMixedBaseline($noBaselineDiff));
         self::assertSame(
-            ['Skipping --max-debt-increase because no comparable baseline debt note was found.'],
+            [
+                'Skipping --max-crap because the Clover report does not include CRAP metrics.',
+                'Skipping --max-crap-increase because the Clover report does not include CRAP metrics.',
+                'Skipping --max-complexity-increase because no comparable baseline complexity note was found.',
+                'Skipping --max-cyclomatic-increase because no comparable baseline complexity note was found.',
+                'Skipping --max-debt-increase because no comparable baseline debt note was found.',
+            ],
             $zeroToleranceGates->warnings($noBaselineDiff),
+        );
+
+        // Current Clover has CRAP, but coverage baseline is missing or lacks CRAP
+        $gatesCrapInc = new QualityGates(maxCrapIncrease: 0.0);
+        $missingCovBaseDiff = new QualityDiff(
+            coverage: (new CoverageDiffer())->diff(
+                current: new CoverageSummary(project: new ItemMetrics(statements: 100, covered: 85, maxCrap: 10.0)),
+            ),
+        );
+        self::assertSame(
+            ['Skipping --max-crap-increase because no comparable baseline coverage note was found.'],
+            $gatesCrapInc->warnings($missingCovBaseDiff),
+        );
+
+        $baselineLacksCrapDiff = new QualityDiff(
+            coverage: (new CoverageDiffer())->diff(
+                current: new CoverageSummary(project: new ItemMetrics(statements: 100, covered: 85, maxCrap: 10.0)),
+                baseline: new CoverageSummary(project: new ItemMetrics(statements: 100, covered: 85, maxCrap: null)),
+            ),
+        );
+        self::assertSame(
+            ['Skipping --max-crap-increase because the baseline quality note does not include CRAP metrics.'],
+            $gatesCrapInc->warnings($baselineLacksCrapDiff),
         );
     }
 }

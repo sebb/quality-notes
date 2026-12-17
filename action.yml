@@ -63,6 +63,14 @@ inputs:
     description: 'Maximum allowed increase in max cognitive complexity vs baseline (optional)'
     required: false
     default: ''
+  max-cyclomatic-complexity:
+    description: 'Maximum allowed cyclomatic complexity for any method/function (optional)'
+    required: false
+    default: ''
+  max-cyclomatic-increase:
+    description: 'Maximum allowed increase in max cyclomatic complexity vs baseline (optional)'
+    required: false
+    default: ''
   min-type-coverage:
     description: 'Minimum required overall type coverage percentage (optional)'
     required: false
@@ -89,6 +97,10 @@ inputs:
     default: ''
   max-crap:
     description: 'Maximum allowed CRAP index for any method (optional)'
+    required: false
+    default: ''
+  max-crap-increase:
+    description: 'Maximum allowed increase in max CRAP index vs baseline (optional)'
     required: false
     default: ''
   new-file-coverage-threshold:
@@ -173,6 +185,8 @@ runs:
         MAX_DROP: ${{ inputs.max-drop }}
         MAX_COGNITIVE_COMPLEXITY: ${{ inputs.max-cognitive-complexity }}
         MAX_COMPLEXITY_INCREASE: ${{ inputs.max-complexity-increase }}
+        MAX_CYCLOMATIC_COMPLEXITY: ${{ inputs.max-cyclomatic-complexity }}
+        MAX_CYCLOMATIC_INCREASE: ${{ inputs.max-cyclomatic-increase }}
         MIN_TYPE_COVERAGE: ${{ inputs.min-type-coverage }}
         MAX_TYPE_COVERAGE_DROP: ${{ inputs.max-type-coverage-drop }}
         MAX_MIXED_TYPES: ${{ inputs.max-mixed-types }}
@@ -180,6 +194,7 @@ runs:
         MAX_DEBT: ${{ inputs.max-debt }}
         MAX_DEBT_INCREASE: ${{ inputs.max-debt-increase }}
         MAX_CRAP: ${{ inputs.max-crap }}
+        MAX_CRAP_INCREASE: ${{ inputs.max-crap-increase }}
         NEW_FILE_COVERAGE_THRESHOLD: ${{ inputs.new-file-coverage-threshold }}
         GITHUB_PR_NUMBER: ${{ github.event.pull_request.number }}
         GH_TOKEN: ${{ inputs.github-token }}
@@ -286,6 +301,14 @@ runs:
           ARGS+=(--max-complexity-increase="$MAX_COMPLEXITY_INCREASE")
         fi
 
+        if [ -n "$MAX_CYCLOMATIC_COMPLEXITY" ]; then
+          ARGS+=(--max-cyclomatic-complexity="$MAX_CYCLOMATIC_COMPLEXITY")
+        fi
+
+        if [ -n "$MAX_CYCLOMATIC_INCREASE" ]; then
+          ARGS+=(--max-cyclomatic-increase="$MAX_CYCLOMATIC_INCREASE")
+        fi
+
         if [ -n "$MIN_TYPE_COVERAGE" ]; then
           ARGS+=(--min-type-coverage="$MIN_TYPE_COVERAGE")
         fi
@@ -312,6 +335,10 @@ runs:
 
         if [ -n "$MAX_CRAP" ]; then
           ARGS+=(--max-crap="$MAX_CRAP")
+        fi
+
+        if [ -n "$MAX_CRAP_INCREASE" ]; then
+          ARGS+=(--max-crap-increase="$MAX_CRAP_INCREASE")
         fi
 
         if [ -n "$NEW_FILE_COVERAGE_THRESHOLD" ]; then
