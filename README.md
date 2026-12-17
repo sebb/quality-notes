@@ -335,6 +335,32 @@ git fetch origin refs/notes/quality:refs/notes/quality
 git log --show-notes=quality -n 5
 ```
 
+### `report`
+
+Generate multi-commit trend reports and charts from recorded `refs/notes/quality` history — either as a self-contained static HTML dashboard (pure inline SVG + CSS, zero JavaScript, dark/light theme) or as Mermaid `xychart-beta` charts (rendered natively by GitHub and GitLab Markdown):
+
+```bash
+bin/quality-notes report --out=quality-trends.html
+bin/quality-notes report --format=mermaid --limit=20
+bin/quality-notes report v0.1.0..v0.6.0 --title="Release Quality Trends" --out=trends.html
+```
+
+Arguments:
+- `[<range>]` — Optional Git commit reference or double-/triple-dot range to inspect (e.g. `v0.1.0..v0.6.0`, `main..HEAD`; cannot be combined with `--branch`)
+
+Options:
+- `-f, --format=FORMAT` — Output format: `html` (default) or `mermaid`
+- `--out=PATH` — Write the generated report to a file instead of stdout
+- `--title=TITLE` — Custom report title
+- `-l, --limit=LIMIT` — Maximum number of commits to inspect (default: `50` for single refs, unlimited for double-/triple-dot commit ranges)
+- `-b, --branch=BRANCH` — Branch or commit ref to inspect (default: `HEAD`; cannot be combined with `<range>`)
+- `--first-parent` / `--no-first-parent` — Follow only the first parent on merge commits (default: `--first-parent`)
+- `-w, --workspace=WORKSPACE` — Workspace root path (default: current working directory)
+- `--config=PATH` — Path to a `quality-notes.json` configuration file
+- `--ref=REF` — Git notes ref namespace (default: `quality`)
+- `--remote=REMOTE` — Git remote name (default: `origin`)
+- `--fetch` / `--no-fetch` — Fetch remote notes before reading history (default: `--fetch`)
+
 ### `backfill`
 
 Populate missing quality notes on recent commits or a double-/triple-dot commit range by checking out each commit in a temporary `git worktree` (without touching your working directory). Pass `--source=src` without `--command` for fast AST-only historical backfilling without running PHPUnit, or pass `--phpstan-baseline=phpstan-baseline.neon` / `--psalm-baseline=psalm-baseline.xml` alone to read baseline blobs directly via `git show` with zero worktree checkout:

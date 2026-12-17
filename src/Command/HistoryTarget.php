@@ -16,7 +16,7 @@ final readonly class HistoryTarget
     ) {
     }
 
-    public static function resolve(?string $range, ?string $branch, ?int $limit): self
+    public static function resolve(?string $range, ?string $branch, ?int $limit, int $defaultLimit = self::DEFAULT_LIMIT): self
     {
         if ($range !== null && $branch !== null) {
             throw new InvalidArgumentException('Cannot specify both a commit range argument and the --branch option.');
@@ -25,7 +25,7 @@ final readonly class HistoryTarget
         $revisionRange = $range ?? $branch ?? 'HEAD';
         $effectiveLimit = $limit !== null
             ? max(1, $limit)
-            : (self::isDotRange($revisionRange) ? null : self::DEFAULT_LIMIT);
+            : (self::isDotRange($revisionRange) ? null : max(1, $defaultLimit));
 
         return new self($revisionRange, $effectiveLimit);
     }

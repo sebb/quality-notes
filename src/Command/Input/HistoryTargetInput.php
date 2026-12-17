@@ -20,8 +20,8 @@ final readonly class HistoryTargetInput
     ) {
     }
 
-    public function toHistoryTarget(): HistoryTarget
+    public function toHistoryTarget(int $defaultLimit = HistoryTarget::DEFAULT_LIMIT): HistoryTarget
     {
-        return HistoryTarget::resolve($this->range, $this->branch, $this->limit);
+        return HistoryTarget::resolve($this->range, $this->branch, $this->limit, $defaultLimit);
     }
 }

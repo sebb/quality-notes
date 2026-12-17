@@ -180,7 +180,12 @@ final readonly class GitNotesSyncService
             return null;
         }
 
-        $output = trim($process->getOutput());
+        return $this->tryDeserializeSnapshot($process->getOutput());
+    }
+
+    private function tryDeserializeSnapshot(string $raw): ?QualitySnapshot
+    {
+        $output = trim($raw);
         if ($output === '') {
             return null;
         }
@@ -293,18 +298,21 @@ final readonly class GitNotesSyncService
         string $revisionRange = 'HEAD',
         string $notesRef = GitNotesStorage::DEFAULT_NOTES_REF,
         bool $includeNotes = true,
+        bool $firstParentOnly = false,
     ): array {
-        $logRows = $this->repository->listLog($revisionRange, $limit);
+        $logRows = $this->repository->listLog($revisionRange, $limit, $firstParentOnly);
         if ($logRows === []) {
             return [];
         }
 
         $noteBlobs = $includeNotes ? $this->listNoteBlobs($notesRef) : [];
+        $blobContents = $this->loadNoteBlobsForRows($logRows, $noteBlobs);
 
         $entries = [];
         foreach ($logRows as $row) {
-            $snapshot = ($includeNotes && isset($noteBlobs[$row['commitSha']]))
-                ? $this->readNote($row['commitSha'], $notesRef)
+            $blobSha = $noteBlobs[$row['commitSha']] ?? null;
+            $snapshot = ($blobSha !== null && isset($blobContents[$blobSha]))
+                ? $this->tryDeserializeSnapshot($blobContents[$blobSha])
                 : null;
 
             $entries[] = new HistoryEntry(
@@ -318,6 +326,28 @@ final readonly class GitNotesSyncService
         }
 
         return $entries;
+    }
+
+    /**
+     * @param list<array{commitSha: string, shortSha: string, committedAt: string, firstParentSha: ?string, subject: string}> $logRows
+     * @param array<string, string>                                                                                           $noteBlobs
+     *
+     * @return array<string, string>
+     */
+    private function loadNoteBlobsForRows(array $logRows, array $noteBlobs): array
+    {
+        if ($noteBlobs === []) {
+            return [];
+        }
+
+        $neededBlobs = [];
+        foreach ($logRows as $row) {
+            if (isset($noteBlobs[$row['commitSha']])) {
+                $neededBlobs[] = $noteBlobs[$row['commitSha']];
+            }
+        }
+
+        return $this->repository->readBlobsBatch($neededBlobs);
     }
 
     private function mergeRemoteNotes(string $notesRef, string $remoteTrackingRef, ?GitAuthor $fallbackAuthor = null): void

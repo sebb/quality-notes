@@ -23,7 +23,7 @@ final class ContainerFactoryTest extends TestCase
 
         self::assertSame('1.2.3', $application->getVersion());
 
-        foreach (['record', 'compare', 'history', 'backfill', 'ci'] as $commandName) {
+        foreach (['record', 'compare', 'history', 'report', 'backfill', 'ci'] as $commandName) {
             self::assertTrue($application->has($commandName));
             $command = $application->find($commandName);
             self::assertInstanceOf(LazyCommand::class, $command);
@@ -49,7 +49,7 @@ final class ContainerFactoryTest extends TestCase
             $compiled = ContainerFactory::create($tempFile, $uniqueClassName);
             $application = ApplicationFactory::create('1.2.3', $compiled);
 
-            foreach (['record', 'compare', 'history', 'backfill', 'ci'] as $commandName) {
+            foreach (['record', 'compare', 'history', 'report', 'backfill', 'ci'] as $commandName) {
                 $command = $application->find($commandName);
                 self::assertInstanceOf(LazyCommand::class, $command);
                 self::assertSame($commandName, $command->getCommand()->getName());

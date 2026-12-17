@@ -165,11 +165,13 @@ final class GitNotesSyncServiceTest extends TestCase
 
                 $history = $service->getHistory(10, 'HEAD');
                 self::assertCount(10, $history);
+                self::assertSame(85.0, $history[3]->snapshot?->coverage?->project->percentage);
+                self::assertSame(70.0, $history[7]->snapshot?->coverage?->project->percentage);
 
                 $callsHistory = file($logFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
                 self::assertIsArray($callsHistory);
-                $showCallsHistory = $this->filterCalls($callsHistory, ' show ');
-                self::assertCount(2, $showCallsHistory);
+                self::assertSame([], $this->filterCalls($callsHistory, ' show '));
+                self::assertCount(1, $this->filterCalls($callsHistory, 'cat-file --batch'));
 
                 // Clear log file before measuring resolveBaseline from commit 10 -> hits commit 7
                 file_put_contents($logFile, '');

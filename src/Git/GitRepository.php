@@ -147,13 +147,17 @@ final readonly class GitRepository
     /**
      * @return list<array{commitSha: string, shortSha: string, committedAt: string, firstParentSha: ?string, subject: string}>
      */
-    public function listLog(string $revisionRange, ?int $limit): array
+    public function listLog(string $revisionRange, ?int $limit, bool $firstParentOnly = false): array
     {
         $command = [
             'git',
             'log',
             '--format=%H%x09%h%x09%cs%x09%P%x09%s',
         ];
+
+        if ($firstParentOnly) {
+            $command[] = '--first-parent';
+        }
 
         if ($limit !== null) {
             $command[] = '-n';
@@ -194,6 +198,60 @@ final readonly class GitRepository
         }
 
         return $rows;
+    }
+
+    /**
+     * @param list<string> $blobShas
+     *
+     * @return array<string, string>
+     */
+    public function readBlobsBatch(array $blobShas): array
+    {
+        $uniqueShas = array_values(array_unique($blobShas));
+        if ($uniqueShas === []) {
+            return [];
+        }
+
+        $process = $this->processRunner->run(
+            ['git', 'cat-file', '--batch'],
+            input: implode("\n", $uniqueShas) . "\n",
+        );
+
+        if (!$process->isSuccessful()) {
+            throw new RuntimeException(sprintf('Failed to read git blobs in batch: %s', $this->processRunner->extractError($process)));
+        }
+
+        return $this->parseCatFileBatchOutput($process->getOutput());
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function parseCatFileBatchOutput(string $raw): array
+    {
+        $blobs = [];
+        $offset = 0;
+        $length = strlen($raw);
+
+        while ($offset < $length) {
+            $newlinePos = strpos($raw, "\n", $offset);
+            if ($newlinePos === false) {
+                break;
+            }
+
+            $header = substr($raw, $offset, $newlinePos - $offset);
+            $offset = $newlinePos + 1;
+            $parts = explode(' ', $header);
+            if (count($parts) !== 3 || $parts[1] !== 'blob') {
+                continue;
+            }
+
+            $size = (int) $parts[2];
+            $blobs[$parts[0]] = substr($raw, $offset, $size);
+            $offset += $size + 1;
+        }
+
+        return $blobs;
     }
 
     public function readFileAtCommit(string $commitSha, string $relativePath): ?string
