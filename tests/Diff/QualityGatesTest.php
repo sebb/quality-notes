@@ -493,4 +493,141 @@ final class QualityGatesTest extends TestCase
             $gatesCrapInc->warnings($baselineLacksCrapDiff),
         );
     }
+
+    public function testZeroToleranceAndZeroAbsoluteGatesFailOnSmallPositiveValues(): void
+    {
+        $diff = new QualityDiff(
+            coverage: (new CoverageDiffer())->diff(
+                current: new CoverageSummary(project: new ItemMetrics(statements: 100, covered: 100, maxCrap: 10.01)),
+                baseline: new CoverageSummary(project: new ItemMetrics(statements: 100, covered: 100, maxCrap: 10.00)),
+            ),
+            complexity: (new ComplexityDiffer())->diff(
+                current: new ComplexitySummary(
+                    project: new ComplexityProjectMetrics(
+                        files: 1,
+                        classes: 1,
+                        methods: 1,
+                        ncloc: 10,
+                        cyclomatic: new ComplexityDistribution(total: 6, avg: 6.0, max: 6),
+                        cognitive: new ComplexityDistribution(total: 0, avg: 0.0, max: 0),
+                    ),
+                ),
+                baseline: new ComplexitySummary(
+                    project: new ComplexityProjectMetrics(
+                        files: 1,
+                        classes: 1,
+                        methods: 1,
+                        ncloc: 10,
+                        cyclomatic: new ComplexityDistribution(total: 5, avg: 5.0, max: 5),
+                        cognitive: new ComplexityDistribution(total: 0, avg: 0.0, max: 0),
+                    ),
+                ),
+            ),
+        );
+
+        $zeroDeltaGates = new QualityGates(
+            maxCrapIncrease: 0.0,
+            maxCyclomaticIncrease: 0,
+        );
+        self::assertSame([
+            'Max CRAP index increased by 0.01 (from 10.00 to 10.01), which exceeds the maximum allowed increase of 0.00.',
+            'Max cyclomatic complexity increased by 1 (from 5 to 6), which exceeds the maximum allowed increase of 0.',
+        ], $zeroDeltaGates->evaluateAll($diff));
+
+        $zeroAbsoluteGates = new QualityGates(
+            maxCrap: 0.0,
+            maxCyclomaticComplexity: 0,
+        );
+        $smallPositiveDiff = new QualityDiff(
+            coverage: (new CoverageDiffer())->diff(
+                current: new CoverageSummary(project: new ItemMetrics(statements: 10, covered: 10, maxCrap: 0.01)),
+            ),
+            complexity: (new ComplexityDiffer())->diff(
+                current: new ComplexitySummary(
+                    project: new ComplexityProjectMetrics(
+                        files: 1,
+                        classes: 1,
+                        methods: 1,
+                        ncloc: 5,
+                        cyclomatic: new ComplexityDistribution(total: 1, avg: 1.0, max: 1),
+                        cognitive: new ComplexityDistribution(total: 0, avg: 0.0, max: 0),
+                    ),
+                ),
+            ),
+        );
+        self::assertSame([
+            'Max CRAP index (0.01) exceeds the maximum allowed threshold of 0.00.',
+            'Max cyclomatic complexity (1) exceeds the maximum allowed threshold of 0.',
+        ], $zeroAbsoluteGates->evaluateAll($smallPositiveDiff));
+    }
+
+    public function testWarningsStayQuietWhenGatesDisabledOrDataComplete(): void
+    {
+        $missingAllDiff = new QualityDiff(
+            coverage: (new CoverageDiffer())->diff(
+                current: new CoverageSummary(project: new ItemMetrics(statements: 10, covered: 10, maxCrap: null)),
+            ),
+            complexity: (new ComplexityDiffer())->diff(
+                current: new ComplexitySummary(
+                    project: new ComplexityProjectMetrics(
+                        files: 1,
+                        classes: 1,
+                        methods: 1,
+                        ncloc: 5,
+                        cyclomatic: new ComplexityDistribution(total: 1, avg: 1.0, max: 1),
+                        cognitive: new ComplexityDistribution(total: 1, avg: 1.0, max: 1),
+                    ),
+                ),
+            ),
+        );
+        self::assertSame([], (new QualityGates())->warnings($missingAllDiff));
+
+        $completeDiff = new QualityDiff(
+            coverage: (new CoverageDiffer())->diff(
+                current: new CoverageSummary(project: new ItemMetrics(statements: 10, covered: 10, maxCrap: 5.0)),
+                baseline: new CoverageSummary(project: new ItemMetrics(statements: 10, covered: 10, maxCrap: 5.0)),
+            ),
+            complexity: (new ComplexityDiffer())->diff(
+                current: new ComplexitySummary(
+                    project: new ComplexityProjectMetrics(
+                        files: 1,
+                        classes: 1,
+                        methods: 1,
+                        ncloc: 5,
+                        cyclomatic: new ComplexityDistribution(total: 2, avg: 2.0, max: 2),
+                        cognitive: new ComplexityDistribution(total: 1, avg: 1.0, max: 1),
+                    ),
+                ),
+                baseline: new ComplexitySummary(
+                    project: new ComplexityProjectMetrics(
+                        files: 1,
+                        classes: 1,
+                        methods: 1,
+                        ncloc: 5,
+                        cyclomatic: new ComplexityDistribution(total: 2, avg: 2.0, max: 2),
+                        cognitive: new ComplexityDistribution(total: 1, avg: 1.0, max: 1),
+                    ),
+                ),
+            ),
+        );
+        $enabledGates = new QualityGates(
+            maxCrap: 10.0,
+            maxCrapIncrease: 0.0,
+            maxComplexityIncrease: 0,
+            maxCyclomaticIncrease: 0,
+        );
+        self::assertSame([], $enabledGates->warnings($completeDiff));
+
+        // Current Clover lacks CRAP while baseline has it
+        $currentLacksCrapDiff = new QualityDiff(
+            coverage: (new CoverageDiffer())->diff(
+                current: new CoverageSummary(project: new ItemMetrics(statements: 10, covered: 10, maxCrap: null)),
+                baseline: new CoverageSummary(project: new ItemMetrics(statements: 10, covered: 10, maxCrap: 10.0)),
+            ),
+        );
+        self::assertSame([
+            'Skipping --max-crap because the Clover report does not include CRAP metrics.',
+            'Skipping --max-crap-increase because the Clover report does not include CRAP metrics.',
+        ], $enabledGates->warnings($currentLacksCrapDiff));
+    }
 }

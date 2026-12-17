@@ -85,6 +85,12 @@ final class CiTemplatesIntegrationTest extends TestCase
         self::assertMatchesRegularExpression('/^\s+markdown-out:\n\s+description:.*\n\s+required: false\n\s+default: \'\'/m', $actionYml);
         self::assertStringContainsString('MARKDOWN_OUT: ${{ inputs.markdown-out }}', $actionYml);
         self::assertStringContainsString('ARGS+=(--markdown-out="$MARKDOWN_OUT")', $actionYml);
+        self::assertMatchesRegularExpression('/^\s+max-cyclomatic-complexity:\n\s+description:.*\n\s+required: false\n\s+default: \'\'/m', $actionYml);
+        self::assertStringContainsString('MAX_CYCLOMATIC_COMPLEXITY: ${{ inputs.max-cyclomatic-complexity }}', $actionYml);
+        self::assertMatchesRegularExpression('/^\s+max-cyclomatic-increase:\n\s+description:.*\n\s+required: false\n\s+default: \'\'/m', $actionYml);
+        self::assertStringContainsString('MAX_CYCLOMATIC_INCREASE: ${{ inputs.max-cyclomatic-increase }}', $actionYml);
+        self::assertMatchesRegularExpression('/^\s+max-crap-increase:\n\s+description:.*\n\s+required: false\n\s+default: \'\'/m', $actionYml);
+        self::assertStringContainsString('MAX_CRAP_INCREASE: ${{ inputs.max-crap-increase }}', $actionYml);
         self::assertStringContainsString('set -euo pipefail', $actionYml);
 
         self::assertSame(
@@ -256,6 +262,9 @@ SH;
         self::assertStringContainsString("entrypoint: ['']", $template);
         self::assertStringContainsString("GIT_DEPTH: '0'", $template);
         self::assertStringContainsString("when: always\n    reports:\n      codequality: \$QN_GITLAB_CODEQUALITY", $template);
+        self::assertStringContainsString('QN_MAX_CYCLOMATIC_COMPLEXITY: $[[ inputs.max_cyclomatic_complexity ]]', $template);
+        self::assertStringContainsString('QN_MAX_CYCLOMATIC_INCREASE: $[[ inputs.max_cyclomatic_increase ]]', $template);
+        self::assertStringContainsString('QN_MAX_CRAP_INCREASE: $[[ inputs.max_crap_increase ]]', $template);
 
         $emptyDefaultInputs = [
             'clover_file',

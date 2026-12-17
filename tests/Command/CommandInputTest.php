@@ -12,6 +12,12 @@ use Sebb\QualityNotes\Command\Input\GitNotesInput;
 use Sebb\QualityNotes\Command\Input\HistoryTargetInput;
 use Sebb\QualityNotes\Command\Input\MetricSourceInput;
 use Sebb\QualityNotes\Command\Input\QualityGatesInput;
+use Symfony\Component\Console\Application;
+use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Attribute\MapInput;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Exception\InvalidOptionException;
+use Symfony\Component\Console\Tester\CommandTester;
 
 final class CommandInputTest extends TestCase
 {
@@ -112,5 +118,37 @@ final class CommandInputTest extends TestCase
         self::assertSame(['src'], $sources->source);
         self::assertSame('/app', $sources->workspace);
         self::assertSame('/var/www', $sources->cloverRoot);
+    }
+
+    public function testQualityGatesCliStringOptionsBindZeroAndRejectNonNumericInput(): void
+    {
+        $command = new #[AsCommand(name: 'test:gates')] class {
+            public ?QualityGatesInput $captured = null;
+
+            public function __invoke(#[MapInput] QualityGatesInput $gates): int
+            {
+                $this->captured = $gates;
+
+                return Command::SUCCESS;
+            }
+        };
+
+        $application = new Application();
+        $application->addCommand($command);
+        $tester = new CommandTester($application->find('test:gates'));
+
+        $exitCode = $tester->execute([
+            '--max-crap-increase' => '0',
+            '--max-cyclomatic-complexity' => '0',
+            '--max-cyclomatic-increase' => '0',
+        ]);
+        self::assertSame(Command::SUCCESS, $exitCode);
+        self::assertNotNull($command->captured);
+        self::assertSame(0.0, $command->captured->maxCrapIncrease);
+        self::assertSame(0, $command->captured->maxCyclomaticComplexity);
+        self::assertSame(0, $command->captured->maxCyclomaticIncrease);
+
+        $this->expectException(InvalidOptionException::class);
+        $tester->execute(['--max-cyclomatic-complexity' => 'abc']);
     }
 }
