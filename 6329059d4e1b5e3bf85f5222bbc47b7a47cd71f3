@@ -437,104 +437,125 @@
             "params": {
                 "percentage": 100.0,
                 "typed": 74,
-                "total": 74
+                "total": 74,
+                "mixed": 0
             },
             "returns": {
                 "percentage": 100.0,
                 "typed": 29,
-                "total": 29
+                "total": 29,
+                "mixed": 0
             },
             "properties": {
                 "percentage": 100.0,
                 "typed": 43,
-                "total": 43
+                "total": 43,
+                "mixed": 0
             },
             "constants": {
                 "percentage": 100.0,
                 "typed": 3,
-                "total": 3
-            }
+                "total": 3,
+                "mixed": 0
+            },
+            "mixed": 0
         },
         "items": {
             "Sebb\\CoverageNotes\\Command\\CompareCommand": {
                 "percentage": 100.0,
                 "typed": 18,
-                "total": 18
+                "total": 18,
+                "mixed": 0
             },
             "Sebb\\CoverageNotes\\Command\\HistoryCommand": {
                 "percentage": 100.0,
                 "typed": 8,
-                "total": 8
+                "total": 8,
+                "mixed": 0
             },
             "Sebb\\CoverageNotes\\Command\\RecordCommand": {
                 "percentage": 100.0,
                 "typed": 13,
-                "total": 13
+                "total": 13,
+                "mixed": 0
             },
             "Sebb\\CoverageNotes\\Coverage\\CloverParser": {
                 "percentage": 100.0,
                 "typed": 9,
-                "total": 9
+                "total": 9,
+                "mixed": 0
             },
             "Sebb\\CoverageNotes\\Coverage\\CoverageSummary": {
                 "percentage": 100.0,
                 "typed": 4,
-                "total": 4
+                "total": 4,
+                "mixed": 0
             },
             "Sebb\\CoverageNotes\\Coverage\\ItemMetrics": {
                 "percentage": 100.0,
                 "typed": 7,
-                "total": 7
+                "total": 7,
+                "mixed": 0
             },
             "Sebb\\CoverageNotes\\Diff\\CoverageDiff": {
                 "percentage": 100.0,
                 "typed": 8,
-                "total": 8
+                "total": 8,
+                "mixed": 0
             },
             "Sebb\\CoverageNotes\\Diff\\CoverageDiffer": {
                 "percentage": 100.0,
                 "typed": 5,
-                "total": 5
+                "total": 5,
+                "mixed": 0
             },
             "Sebb\\CoverageNotes\\Diff\\ItemDiff": {
                 "percentage": 100.0,
                 "typed": 7,
-                "total": 7
+                "total": 7,
+                "mixed": 0
             },
             "Sebb\\CoverageNotes\\Git\\GitNotesStorage": {
                 "percentage": 100.0,
                 "typed": 40,
-                "total": 40
+                "total": 40,
+                "mixed": 0
             },
             "Sebb\\CoverageNotes\\Git\\HistoryEntry": {
                 "percentage": 100.0,
                 "typed": 5,
-                "total": 5
+                "total": 5,
+                "mixed": 0
             },
             "Sebb\\CoverageNotes\\Git\\ResolvedBaseline": {
                 "percentage": 100.0,
                 "typed": 3,
-                "total": 3
+                "total": 3,
+                "mixed": 0
             },
             "Sebb\\CoverageNotes\\Report\\ConsoleFormatter": {
                 "percentage": 100.0,
                 "typed": 6,
-                "total": 6
+                "total": 6,
+                "mixed": 0
             },
             "Sebb\\CoverageNotes\\Report\\JsonFormatter": {
                 "percentage": 100.0,
                 "typed": 3,
-                "total": 3
+                "total": 3,
+                "mixed": 0
             },
             "Sebb\\CoverageNotes\\Report\\MarkdownFormatter": {
                 "percentage": 100.0,
                 "typed": 3,
-                "total": 3
+                "total": 3,
+                "mixed": 0
             },
             "Sebb\\CoverageNotes\\Serializer\\CoverageSerializer": {
                 "percentage": 100.0,
                 "typed": 10,
-                "total": 10
+                "total": 10,
+                "mixed": 0
             }
         }
     }
