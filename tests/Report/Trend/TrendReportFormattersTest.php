@@ -229,17 +229,23 @@ final class TrendReportFormattersTest extends TestCase
         self::assertStringNotContainsString('<polyline ', $allNullSvg);
         self::assertStringNotContainsString('<circle ', $allNullSvg);
 
-        // Negative series: cy must stay inside plot area [36, 210]
+        // Negative series: cy must stay inside plot area [36, 210], and normal labels keep min padLeft=54
         $negSvg = $renderer->render('Neg', '', [$p1, $p2], [new TrendSeries('S', '#000', [-5.0, -4.0])]);
+        self::assertStringContainsString('<text x="54" y="20" class="chart-title">Neg</text>', $negSvg);
         self::assertSame(2, preg_match_all('/cy="([^"]+)"/', $negSvg, $cyMatches));
         foreach ($cyMatches[1] as $cy) {
             self::assertGreaterThanOrEqual(36.0, (float) $cy);
             self::assertLessThanOrEqual(210.0, (float) $cy);
         }
 
-        // Flat huge-magnitude (1e20) series must not divide by zero
+        // Flat huge-magnitude (1e20) series must not divide by zero and caps dynamic padLeft at 160
         $hugeSvg = $renderer->render('Huge', '', [$p1, $p2], [new TrendSeries('S', '#000', [1e20, 1e20])]);
         self::assertStringContainsString('<polyline ', $hugeSvg);
+        self::assertStringContainsString('<text x="160" y="20" class="chart-title">Huge</text>', $hugeSvg);
+
+        // Medium-wide labels (e.g. 12345680.1 -> 10 chars => 10*7 + 6 + 8 = 84 > 54) expand padLeft dynamically
+        $wideSvg = $renderer->render('Wide', '', [$p1, $p2], [new TrendSeries('S', '#000', [12345678.0, 12345679.0])]);
+        self::assertStringContainsString('<text x="84" y="20" class="chart-title">Wide</text>', $wideSvg);
 
         // Non-finite INF/NAN values are filtered out in TrendReportBuilder, SvgLineChartRenderer, and MermaidTrendFormatter
         $infSvg = $renderer->render('NonFinite', '', [$p1, $p2], [new TrendSeries('S', '#000', [INF, NAN])]);
