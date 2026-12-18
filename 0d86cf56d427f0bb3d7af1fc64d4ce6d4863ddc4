@@ -492,10 +492,10 @@
                 "max": 19
             },
             "cognitive": {
-                "total": 1123,
+                "total": 1124,
                 "avg": 3.09,
-                "max": 15,
-                "hotspots": 0
+                "max": 16,
+                "hotspots": 1
             }
         },
         "items": {
@@ -1423,10 +1423,10 @@
                     "max": 14
                 },
                 "cognitive": {
-                    "total": 154,
-                    "avg": 3.85,
-                    "max": 15,
-                    "hotspots": 0
+                    "total": 155,
+                    "avg": 3.88,
+                    "max": 16,
+                    "hotspots": 1
                 }
             },
             "Sebb\\QualityNotes\\Report\\ReportFileWriter": {
