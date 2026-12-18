@@ -59,25 +59,34 @@ final readonly class SvgLineChartRenderer
      */
     private function resolveYBounds(array $seriesList, ?float $fixedMin, ?float $fixedMax): array
     {
-        $min = null;
-        $max = null;
-
-        foreach ($seriesList as $series) {
-            foreach ($series->values as $value) {
-                if ($value === null || (is_float($value) && !is_finite($value))) {
-                    continue;
-                }
-                $floatVal = (float) $value;
-                $min = $min === null ? $floatVal : min($min, $floatVal);
-                $max = $max === null ? $floatVal : max($max, $floatVal);
-            }
-        }
+        $values = $this->collectFiniteValues($seriesList);
+        $min = $values !== [] ? min($values) : null;
+        $max = $values !== [] ? max($values) : null;
 
         $lo = $fixedMin ?? (($min !== null && $min < 0.0) ? $min - 1.0 : max(0.0, ($min ?? 0.0) - 1.0));
         $hi = $fixedMax ?? (($max ?? 10.0) + 1.0);
         $hi = max($hi, $lo + max(1.0, abs($lo) * 1e-6));
 
         return [$lo, $hi];
+    }
+
+    /**
+     * @param list<TrendSeries> $seriesList
+     *
+     * @return list<float>
+     */
+    private function collectFiniteValues(array $seriesList): array
+    {
+        $values = [];
+        foreach ($seriesList as $series) {
+            foreach ($series->values as $value) {
+                if ($value !== null && (!is_float($value) || is_finite($value))) {
+                    $values[] = (float) $value;
+                }
+            }
+        }
+
+        return $values;
     }
 
     /**
