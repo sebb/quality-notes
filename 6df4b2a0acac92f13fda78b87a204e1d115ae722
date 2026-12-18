@@ -646,10 +646,10 @@
                 "max": 19
             },
             "cognitive": {
-                "total": 1518,
+                "total": 1520,
                 "avg": 2.68,
-                "max": 15,
-                "hotspots": 0
+                "max": 16,
+                "hotspots": 1
             }
         },
         "items": {
@@ -1832,8 +1832,8 @@
                     "max": 9
                 },
                 "cognitive": {
-                    "total": 25,
-                    "avg": 2.27,
+                    "total": 26,
+                    "avg": 2.36,
                     "max": 7,
                     "hotspots": 0
                 }
@@ -1892,10 +1892,10 @@
                     "max": 14
                 },
                 "cognitive": {
-                    "total": 168,
-                    "avg": 3.91,
-                    "max": 15,
-                    "hotspots": 0
+                    "total": 169,
+                    "avg": 3.93,
+                    "max": 16,
+                    "hotspots": 1
                 }
             },
             "Sebb\\QualityNotes\\Report\\ReportFileWriter": {
