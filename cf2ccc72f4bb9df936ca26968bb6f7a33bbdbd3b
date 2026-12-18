@@ -481,114 +481,137 @@
             "params": {
                 "percentage": 100.0,
                 "typed": 104,
-                "total": 104
+                "total": 104,
+                "mixed": 0
             },
             "returns": {
                 "percentage": 100.0,
                 "typed": 42,
-                "total": 42
+                "total": 42,
+                "mixed": 0
             },
             "properties": {
                 "percentage": 100.0,
                 "typed": 48,
-                "total": 48
+                "total": 48,
+                "mixed": 0
             },
             "constants": {
                 "percentage": 100.0,
                 "typed": 5,
-                "total": 5
-            }
+                "total": 5,
+                "mixed": 0
+            },
+            "mixed": 0
         },
         "items": {
             "Sebb\\QualityNotes\\Command\\BackfillCommand": {
                 "percentage": 100.0,
                 "typed": 21,
-                "total": 21
+                "total": 21,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Command\\CompareCommand": {
                 "percentage": 100.0,
                 "typed": 18,
-                "total": 18
+                "total": 18,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Command\\HistoryCommand": {
                 "percentage": 100.0,
                 "typed": 9,
-                "total": 9
+                "total": 9,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Command\\HistoryTarget": {
                 "percentage": 100.0,
                 "typed": 9,
-                "total": 9
+                "total": 9,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Command\\RecordCommand": {
                 "percentage": 100.0,
                 "typed": 13,
-                "total": 13
+                "total": 13,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Coverage\\CloverParser": {
                 "percentage": 100.0,
                 "typed": 9,
-                "total": 9
+                "total": 9,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Coverage\\CoverageSummary": {
                 "percentage": 100.0,
                 "typed": 4,
-                "total": 4
+                "total": 4,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Coverage\\ItemMetrics": {
                 "percentage": 100.0,
                 "typed": 7,
-                "total": 7
+                "total": 7,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Diff\\CoverageDiff": {
                 "percentage": 100.0,
                 "typed": 8,
-                "total": 8
+                "total": 8,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Diff\\CoverageDiffer": {
                 "percentage": 100.0,
                 "typed": 5,
-                "total": 5
+                "total": 5,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Diff\\ItemDiff": {
                 "percentage": 100.0,
                 "typed": 7,
-                "total": 7
+                "total": 7,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Git\\GitNotesStorage": {
                 "percentage": 100.0,
                 "typed": 49,
-                "total": 49
+                "total": 49,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Git\\HistoryEntry": {
                 "percentage": 100.0,
                 "typed": 6,
-                "total": 6
+                "total": 6,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Git\\ResolvedBaseline": {
                 "percentage": 100.0,
                 "typed": 3,
-                "total": 3
+                "total": 3,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Report\\ConsoleFormatter": {
                 "percentage": 100.0,
                 "typed": 6,
-                "total": 6
+                "total": 6,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Report\\JsonFormatter": {
                 "percentage": 100.0,
                 "typed": 3,
-                "total": 3
+                "total": 3,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Report\\MarkdownFormatter": {
                 "percentage": 100.0,
                 "typed": 12,
-                "total": 12
+                "total": 12,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Serializer\\CoverageSerializer": {
                 "percentage": 100.0,
                 "typed": 10,
-                "total": 10
+                "total": 10,
+                "mixed": 0
             }
         }
     }
