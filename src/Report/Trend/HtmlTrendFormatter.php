@@ -6,7 +6,7 @@ namespace Sebb\QualityNotes\Report\Trend;
 
 final readonly class HtmlTrendFormatter
 {
-    private const string TEMPLATE_PATH = __DIR__ . '/../../../templates/trend-report.html.php';
+    private const string TEMPLATE_RELATIVE_PATH = '/templates/trend-report.html.php';
 
     public function __construct(
         private SvgLineChartRenderer $chartRenderer,
@@ -122,7 +122,7 @@ final readonly class HtmlTrendFormatter
 
         ob_start();
         try {
-            require self::TEMPLATE_PATH;
+            require dirname(__DIR__, 3) . self::TEMPLATE_RELATIVE_PATH;
 
             return (string) ob_get_contents();
         } finally {

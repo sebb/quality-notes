@@ -69,7 +69,7 @@ jobs:
           annotations: 'true'
 
       - name: Publish quality trend summary
-        run: bin/quality-notes report --no-fetch --format=mermaid >> "$GITHUB_STEP_SUMMARY"
+        run: bin/quality-notes report --no-fetch --format=mermaid --title="Quality Trends (${{ github.head_ref || github.ref_name }})" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build and smoke-test PHAR
         run: |
@@ -79,7 +79,7 @@ jobs:
           build/quality-notes.phar --version
           build/quality-notes.phar list
           build/quality-notes.phar history --no-fetch --limit=5
-          build/quality-notes.phar report --no-fetch --format=html --out=build/trend-report.html
+          build/quality-notes.phar report --no-fetch --format=html --title="Quality Trends (${{ github.head_ref || github.ref_name }})" --out=build/trend-report.html
           test -s build/trend-report.html
           build/quality-notes.phar report --no-fetch --format=mermaid --out=build/trend-report.md
           test -s build/trend-report.md

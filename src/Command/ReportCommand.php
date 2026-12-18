@@ -88,7 +88,10 @@ final readonly class ReportCommand
                 firstParentOnly: $firstParent,
             );
 
-            $report = $this->reportBuilder->build($entries, $target->revisionRange, $title);
+            $displayRange = $target->revisionRange === 'HEAD'
+                ? ($runtime->storage->getCurrentBranchName() ?? $target->revisionRange)
+                : $target->revisionRange;
+            $report = $this->reportBuilder->build($entries, $displayRange, $title);
             $rendered = $normalizedFormat === 'mermaid'
                 ? $this->mermaidFormatter->format($report)
                 : $this->htmlFormatter->format($report);

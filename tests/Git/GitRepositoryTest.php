@@ -107,4 +107,21 @@ final class GitRepositoryTest extends TestCase
             $git->cleanup();
         }
     }
+
+    public function testGetCurrentBranchNameReturnsBranchOrNullOnDetachedHead(): void
+    {
+        $git = TestGitRepository::create('quality-notes-repo-branch');
+
+        try {
+            $sha = $git->commitFile('hello.txt', "hello\n", 'Add hello');
+            $repository = new GitRepository(new GitProcessRunner($git->repoDir));
+
+            self::assertSame('main', $repository->getCurrentBranchName());
+
+            $git->runGit(['checkout', '--detach', $sha]);
+            self::assertNull($repository->getCurrentBranchName());
+        } finally {
+            $git->cleanup();
+        }
+    }
 }

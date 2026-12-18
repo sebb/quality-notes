@@ -113,6 +113,11 @@ final readonly class GitNotesStorage
         return $this->repository->getRepositoryRoot();
     }
 
+    public function getCurrentBranchName(): ?string
+    {
+        return $this->repository->getCurrentBranchName();
+    }
+
     public function addWorktree(string $worktreePath, string $commitRef): void
     {
         $this->worktreeManager->addWorktree($worktreePath, $commitRef);

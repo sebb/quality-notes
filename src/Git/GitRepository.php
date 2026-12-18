@@ -92,6 +92,19 @@ final readonly class GitRepository
         return $sha !== '' ? $sha : null;
     }
 
+    public function getCurrentBranchName(): ?string
+    {
+        $process = $this->processRunner->run(['git', 'symbolic-ref', '--short', '-q', 'HEAD']);
+
+        if (!$process->isSuccessful()) {
+            return null;
+        }
+
+        $branch = trim($process->getOutput());
+
+        return $branch !== '' ? $branch : null;
+    }
+
     public function resolveMergeBase(string $baseRef, string $headRef): ?string
     {
         $process = $this->processRunner->run([

@@ -47,6 +47,7 @@ final class ReportCommandTest extends TestCase
         self::assertSame(Command::SUCCESS, $exitHtml);
         $html = $tester->getDisplay();
         self::assertStringContainsString('<!DOCTYPE html>', $html);
+        self::assertStringContainsString('Quality Trends (main)', $html);
         self::assertStringContainsString('<svg class="chart-svg"', $html);
 
         $exitMermaid = $tester->execute(['--no-fetch' => true, '--format' => 'mermaid', '--title' => 'My Trends']);
