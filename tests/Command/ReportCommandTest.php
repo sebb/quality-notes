@@ -57,10 +57,16 @@ final class ReportCommandTest extends TestCase
         self::assertStringContainsString('xychart-beta', $mermaid);
 
         $outPath = $this->git->repoDir . '/out/trends.html';
-        $exitFile = $tester->execute(['--no-fetch' => true, '--out' => $outPath]);
+        $exitFile = $tester->execute(['--no-fetch' => true, '--branch' => 'main', '--out' => $outPath]);
         self::assertSame(Command::SUCCESS, $exitFile);
         self::assertFileExists($outPath);
         self::assertStringContainsString('Trend report written to', $tester->getDisplay());
+
+        // Detached HEAD falls back to "HEAD"
+        $this->git->runGit(['checkout', '--detach', $c2]);
+        $exitDetached = $tester->execute(['--no-fetch' => true]);
+        self::assertSame(Command::SUCCESS, $exitDetached);
+        self::assertStringContainsString('Quality Trends (HEAD)', $tester->getDisplay());
     }
 
     public function testFirstParentDefaultAndNoFirstParentFlagAndInvalidFormat(): void
