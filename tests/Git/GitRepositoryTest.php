@@ -96,7 +96,7 @@ final class GitRepositoryTest extends TestCase
             $repository = new GitRepository(new GitProcessRunner($git->repoDir));
             self::assertSame([], $repository->readBlobsBatch([]));
 
-            $blobs = $repository->readBlobsBatch([$blobSha, $blobSha, '0000000000000000000000000000000000000000']);
+            $blobs = $repository->readBlobsBatch([$sha, '0000000000000000000000000000000000000000', $blobSha, $blobSha]);
             self::assertSame([$blobSha => "hello\n"], $blobs);
 
             $nonRepo = new GitRepository(new GitProcessRunner(sys_get_temp_dir()));

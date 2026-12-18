@@ -237,12 +237,14 @@ final readonly class GitRepository
             $header = substr($raw, $offset, $newlinePos - $offset);
             $offset = $newlinePos + 1;
             $parts = explode(' ', $header);
-            if (count($parts) !== 3 || $parts[1] !== 'blob') {
+            if (count($parts) !== 3 || preg_match('/^\d+$/', $parts[2]) !== 1) {
                 continue;
             }
 
             $size = (int) $parts[2];
-            $blobs[$parts[0]] = substr($raw, $offset, $size);
+            if ($parts[1] === 'blob' && $offset + $size <= $length) {
+                $blobs[$parts[0]] = substr($raw, $offset, $size);
+            }
             $offset += $size + 1;
         }
 

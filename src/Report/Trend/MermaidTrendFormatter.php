@@ -40,42 +40,42 @@ final readonly class MermaidTrendFormatter
 
         if ($report->hasCoverage) {
             $blocks[] = $this->renderChart('Test Coverage (%)', 'Coverage %', $points, [
-                ['line', static fn (TrendPoint $p): ?float => $p->coveragePercentage],
+                ['line', 'Coverage', static fn (TrendPoint $p): ?float => $p->coveragePercentage],
             ], fixedRange: [0.0, 100.0]);
         }
 
         if ($report->hasComplexity) {
             $blocks[] = $this->renderChart('Cognitive Complexity (max & avg)', 'Complexity', $points, [
-                ['line', static fn (TrendPoint $p): ?int => $p->cognitiveMax],
-                ['line', static fn (TrendPoint $p): ?float => $p->cognitiveAvg],
+                ['line', 'Max', static fn (TrendPoint $p): ?int => $p->cognitiveMax],
+                ['line', 'Avg', static fn (TrendPoint $p): ?float => $p->cognitiveAvg],
             ]);
             $blocks[] = $this->renderChart('Cyclomatic Complexity (max & avg)', 'Complexity', $points, [
-                ['line', static fn (TrendPoint $p): ?int => $p->cyclomaticMax],
-                ['line', static fn (TrendPoint $p): ?float => $p->cyclomaticAvg],
+                ['line', 'Max', static fn (TrendPoint $p): ?int => $p->cyclomaticMax],
+                ['line', 'Avg', static fn (TrendPoint $p): ?float => $p->cyclomaticAvg],
             ]);
         }
 
         if ($report->hasCrap) {
             $blocks[] = $this->renderChart('Max CRAP', 'CRAP', $points, [
-                ['line', static fn (TrendPoint $p): ?float => $p->maxCrap],
+                ['line', 'Max CRAP', static fn (TrendPoint $p): ?float => $p->maxCrap],
             ]);
         }
 
         if ($report->hasTypes) {
             $blocks[] = $this->renderChart('Type Coverage (%)', 'Typed %', $points, [
-                ['line', static fn (TrendPoint $p): ?float => $p->typeCoveragePercentage],
+                ['line', 'Type Coverage', static fn (TrendPoint $p): ?float => $p->typeCoveragePercentage],
             ], fixedRange: [0.0, 100.0]);
         }
 
         if ($report->hasMixed) {
             $blocks[] = $this->renderChart('Explicit mixed Declarations', 'Count', $points, [
-                ['bar', static fn (TrendPoint $p): ?int => $p->explicitMixed],
+                ['bar', 'Explicit mixed', static fn (TrendPoint $p): ?int => $p->explicitMixed],
             ]);
         }
 
         if ($report->hasDebt) {
             $blocks[] = $this->renderChart('Baseline Debt', 'Items', $points, [
-                ['bar', static fn (TrendPoint $p): ?int => $p->debtTotal],
+                ['bar', 'Total Debt', static fn (TrendPoint $p): ?int => $p->debtTotal],
             ]);
         }
 
@@ -83,9 +83,9 @@ final readonly class MermaidTrendFormatter
     }
 
     /**
-     * @param list<TrendPoint>                                            $points
-     * @param list<array{string, callable(TrendPoint): (int|float|null)}> $seriesDefs
-     * @param ?array{float, float}                                        $fixedRange
+     * @param list<TrendPoint>                                                    $points
+     * @param list<array{string, string, callable(TrendPoint): (int|float|null)}> $seriesDefs
+     * @param ?array{float, float}                                                $fixedRange
      */
     private function renderChart(
         string $title,
@@ -106,12 +106,14 @@ final readonly class MermaidTrendFormatter
             sprintf('    y-axis "%s" %s', $this->escapeQuotes($yLabel), $yRange),
         ];
 
-        foreach ($seriesDefs as [$kind, $extractor]) {
+        $isSinglePoint = count($filtered) === 1;
+        foreach ($seriesDefs as [$kind, $label, $extractor]) {
+            $effectiveKind = $isSinglePoint && $kind === 'line' ? 'bar' : $kind;
             $values = array_map(
                 static fn (TrendPoint $p): string => self::formatValue($extractor($p)),
                 $filtered,
             );
-            $chartLines[] = sprintf('    %s [%s]', $kind, implode(', ', $values));
+            $chartLines[] = sprintf('    %s "%s" [%s]', $effectiveKind, $this->escapeQuotes($label), implode(', ', $values));
         }
 
         $chartLines[] = '```';
@@ -120,8 +122,8 @@ final readonly class MermaidTrendFormatter
     }
 
     /**
-     * @param list<TrendPoint>                                            $points
-     * @param list<array{string, callable(TrendPoint): (int|float|null)}> $seriesDefs
+     * @param list<TrendPoint>                                                    $points
+     * @param list<array{string, string, callable(TrendPoint): (int|float|null)}> $seriesDefs
      *
      * @return list<TrendPoint>
      */
@@ -131,25 +133,29 @@ final readonly class MermaidTrendFormatter
             $points,
             static fn (TrendPoint $point): bool => array_all(
                 $seriesDefs,
-                static fn (array $def): bool => $def[1]($point) !== null,
+                static function (array $def) use ($point): bool {
+                    $val = $def[2]($point);
+
+                    return $val !== null && (!is_float($val) || is_finite($val));
+                },
             ),
         ));
     }
 
     /**
-     * @param list<TrendPoint>                                            $points
-     * @param list<array{string, callable(TrendPoint): (int|float|null)}> $seriesDefs
-     * @param ?array{float, float}                                        $fixedRange
+     * @param list<TrendPoint>                                                    $points
+     * @param list<array{string, string, callable(TrendPoint): (int|float|null)}> $seriesDefs
+     * @param ?array{float, float}                                                $fixedRange
      */
     private function resolveYAxisRange(array $points, array $seriesDefs, ?array $fixedRange): string
     {
         if ($fixedRange !== null) {
-            return sprintf('%.0f --> %.0f', $fixedRange[0], $fixedRange[1]);
+            return sprintf('%.0F --> %.0F', $fixedRange[0], $fixedRange[1]);
         }
 
         $max = 0.0;
         foreach ($points as $point) {
-            foreach ($seriesDefs as [$kind, $extractor]) {
+            foreach ($seriesDefs as [$kind, $label, $extractor]) {
                 $val = $extractor($point);
                 if ($val !== null) {
                     $max = max($max, (float) $val);
@@ -164,7 +170,7 @@ final readonly class MermaidTrendFormatter
 
     private static function formatValue(int|float|null $value): string
     {
-        return $value === null ? '0' : (is_int($value) ? (string) $value : sprintf('%.2f', $value));
+        return $value === null ? '0' : (is_int($value) ? (string) $value : sprintf('%.2F', $value));
     }
 
     private function escapeQuotes(string $value): string

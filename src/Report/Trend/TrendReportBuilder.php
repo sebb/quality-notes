@@ -46,16 +46,21 @@ final readonly class TrendReportBuilder
             shortSha: $entry->shortSha,
             committedAt: $entry->committedAt,
             subject: $entry->subject,
-            coveragePercentage: $snapshot?->coverage?->project->percentage,
-            maxCrap: $snapshot?->coverage?->project->maxCrap,
+            coveragePercentage: self::finiteFloat($snapshot?->coverage?->project->percentage),
+            maxCrap: self::finiteFloat($snapshot?->coverage?->project->maxCrap),
             cognitiveMax: $snapshot?->complexity?->project->cognitive->max,
-            cognitiveAvg: $snapshot?->complexity?->project->cognitive->avg,
+            cognitiveAvg: self::finiteFloat($snapshot?->complexity?->project->cognitive->avg),
             cyclomaticMax: $snapshot?->complexity?->project->cyclomatic->max,
-            cyclomaticAvg: $snapshot?->complexity?->project->cyclomatic->avg,
-            typeCoveragePercentage: $snapshot?->types?->project->percentage,
+            cyclomaticAvg: self::finiteFloat($snapshot?->complexity?->project->cyclomatic->avg),
+            typeCoveragePercentage: self::finiteFloat($snapshot?->types?->project->percentage),
             explicitMixed: $snapshot?->types?->project->mixed,
             debtTotal: $snapshot?->debt?->total,
         );
+    }
+
+    private static function finiteFloat(?float $value): ?float
+    {
+        return ($value !== null && is_finite($value)) ? $value : null;
     }
 
     /**
@@ -136,20 +141,20 @@ final readonly class TrendReportBuilder
 
     private function formatNumber(int|float $value, int $decimals): string
     {
-        return $decimals === 0 ? (string) (int) $value : sprintf('%.' . $decimals . 'f', (float) $value);
+        return $decimals === 0 ? (string) (int) $value : sprintf('%.' . $decimals . 'F', (float) $value);
     }
 
     private function formatSignedNumber(float $delta, int $decimals): string
     {
         if ($delta === 0.0) {
-            return $decimals === 0 ? '0' : sprintf('%.' . $decimals . 'f', 0.0);
+            return $decimals === 0 ? '0' : sprintf('%.' . $decimals . 'F', 0.0);
         }
 
         $sign = $delta > 0.0 ? '+' : '';
 
         return $decimals === 0
             ? sprintf('%s%d', $sign, (int) round($delta))
-            : sprintf('%s%.' . $decimals . 'f', $sign, $delta);
+            : sprintf('%s%.' . $decimals . 'F', $sign, $delta);
     }
 
     private function resolveTrendClass(float $delta, bool $lowerIsBetter): string

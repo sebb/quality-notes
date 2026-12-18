@@ -16,7 +16,9 @@ use Sebb\QualityNotes\Git\HistoryEntry;
 use Sebb\QualityNotes\Report\Trend\HtmlTrendFormatter;
 use Sebb\QualityNotes\Report\Trend\MermaidTrendFormatter;
 use Sebb\QualityNotes\Report\Trend\SvgLineChartRenderer;
+use Sebb\QualityNotes\Report\Trend\TrendPoint;
 use Sebb\QualityNotes\Report\Trend\TrendReportBuilder;
+use Sebb\QualityNotes\Report\Trend\TrendSeries;
 use Sebb\QualityNotes\Snapshot\QualitySnapshot;
 use Sebb\QualityNotes\Types\TypeBucket;
 use Sebb\QualityNotes\Types\TypeCoverageMetrics;
@@ -122,8 +124,10 @@ final class TrendReportFormattersTest extends TestCase
         self::assertStringContainsString('xychart-beta', $mermaid);
         // Unannotated commit 2222222 is skipped in Mermaid blocks (no null gaps)
         self::assertStringContainsString('x-axis ["1111111", "3333333"]', $mermaid);
-        self::assertStringContainsString('line [80.00, 90.00]', $mermaid);
-        self::assertStringContainsString('bar [3, 1]', $mermaid);
+        self::assertStringContainsString('line "Coverage" [80.00, 90.00]', $mermaid);
+        self::assertStringContainsString('line "Max" [7, 5]', $mermaid);
+        self::assertStringContainsString('line "Avg" [3.00, 2.00]', $mermaid);
+        self::assertStringContainsString('bar "Explicit mixed" [3, 1]', $mermaid);
     }
 
     public function testBreaksPolylinesAcrossNullGapsRendersIsolatedPointsAndHidesAbsentSections(): void
@@ -156,8 +160,13 @@ final class TrendReportFormattersTest extends TestCase
         // Single isolated debt point renders a <circle> marker and single-point KPI badge
         self::assertStringContainsString('single point', $html);
         self::assertStringContainsString('<title>2222222 (2026-12-02): Total Debt = 4</title>', $html);
-        // Coverage has 1 polyline for [C1, C2] and breaks at C3 (leaving C4 as an isolated marker)
+        // Coverage has 1 polyline for [C1, C2] (only 2 coordinate pairs) and breaks at C3 (leaving C4 as an isolated marker at x=740.0)
         self::assertSame(1, substr_count($html, '<polyline '));
+        self::assertSame(1, preg_match('/<polyline[^>]*points="([^"]+)"/', $html, $polyMatch));
+        self::assertCount(2, explode(' ', $polyMatch[1] ?? ''));
+        self::assertStringContainsString('<circle cx="740.0"', $html);
+        self::assertStringNotContainsString('<title>3333333', $html);
+        self::assertStringContainsString('class="chart-grid-line"', $html);
     }
 
     public function testHandlesEmptyOrUnannotatedHistory(): void
@@ -199,9 +208,84 @@ final class TrendReportFormattersTest extends TestCase
         self::assertStringContainsString('kpi-neutral', $html);
         self::assertStringContainsString('kpi-bad', $html);
 
-        // Single commit exercises xForIndex($count <= 1)
+        // Single commit exercises xForIndex($count <= 1) and Mermaid bar fallback
         $singleReport = (new TrendReportBuilder())->build([$entries[0]], 'HEAD');
         $singleHtml = (new HtmlTrendFormatter(new SvgLineChartRenderer()))->format($singleReport);
         self::assertStringContainsString('<circle ', $singleHtml);
+        $singleMermaid = (new MermaidTrendFormatter())->format($singleReport);
+        self::assertStringContainsString('bar "Coverage" [80.00]', $singleMermaid);
+    }
+
+    public function testSvgRendererGeometryEdgeCasesAndNonFiniteFiltering(): void
+    {
+        $renderer = new SvgLineChartRenderer();
+
+        // 0 commits & all-null series
+        self::assertStringContainsString('<svg ', $renderer->render('Empty', '', [], [new TrendSeries('S', '#000', [])]));
+
+        $p1 = new TrendPoint('111', '1111111', '2026-12-01', 'A', null, null, null, null, null, null, null, null, null);
+        $p2 = new TrendPoint('222', '2222222', '2026-12-02', 'B', null, null, null, null, null, null, null, null, null);
+        $allNullSvg = $renderer->render('Nulls', '', [$p1, $p2], [new TrendSeries('S', '#000', [null, null])]);
+        self::assertStringNotContainsString('<polyline ', $allNullSvg);
+        self::assertStringNotContainsString('<circle ', $allNullSvg);
+
+        // Negative series: cy must stay inside plot area [36, 210]
+        $negSvg = $renderer->render('Neg', '', [$p1, $p2], [new TrendSeries('S', '#000', [-5.0, -4.0])]);
+        self::assertSame(2, preg_match_all('/cy="([^"]+)"/', $negSvg, $cyMatches));
+        foreach ($cyMatches[1] as $cy) {
+            self::assertGreaterThanOrEqual(36.0, (float) $cy);
+            self::assertLessThanOrEqual(210.0, (float) $cy);
+        }
+
+        // Flat huge-magnitude (1e20) series must not divide by zero
+        $hugeSvg = $renderer->render('Huge', '', [$p1, $p2], [new TrendSeries('S', '#000', [1e20, 1e20])]);
+        self::assertStringContainsString('<polyline ', $hugeSvg);
+
+        // Non-finite INF/NAN values are filtered out in TrendReportBuilder, SvgLineChartRenderer, and MermaidTrendFormatter
+        $infSvg = $renderer->render('NonFinite', '', [$p1, $p2], [new TrendSeries('S', '#000', [INF, NAN])]);
+        self::assertStringNotContainsString('INF', $infSvg);
+        self::assertStringNotContainsString('NaN', $infSvg);
+
+        $nonFiniteEntries = [
+            new HistoryEntry('222', '2222222', 'B', '2026-12-02', new QualitySnapshot(
+                coverage: new CoverageSummary(new ItemMetrics(10, 9, maxCrap: INF)),
+            )),
+            new HistoryEntry('111', '1111111', 'A', '2026-12-01', new QualitySnapshot(
+                coverage: new CoverageSummary(new ItemMetrics(10, 8, maxCrap: 10.0)),
+            )),
+        ];
+        $filteredReport = (new TrendReportBuilder())->build($nonFiniteEntries, 'main');
+        self::assertNull($filteredReport->points[1]->maxCrap);
+        $filteredMermaid = (new MermaidTrendFormatter())->format($filteredReport);
+        self::assertStringNotContainsString('INF', $filteredMermaid);
+    }
+
+    public function testFormattingIsIndependentOfNumericLocale(): void
+    {
+        $previous = setlocale(LC_NUMERIC, '0');
+        setlocale(LC_NUMERIC, 'fr_FR.UTF-8', 'fr_FR.utf8', 'de_DE.UTF-8', 'C');
+
+        try {
+            $entries = [
+                new HistoryEntry('222', '2222222', 'B', '2026-12-02', new QualitySnapshot(
+                    coverage: new CoverageSummary(new ItemMetrics(200, 161, maxCrap: 12.34)),
+                )),
+                new HistoryEntry('111', '1111111', 'A', '2026-12-01', new QualitySnapshot(
+                    coverage: new CoverageSummary(new ItemMetrics(200, 151, maxCrap: 10.25)),
+                )),
+            ];
+            $report = (new TrendReportBuilder())->build($entries, 'main');
+            $mermaid = (new MermaidTrendFormatter())->format($report);
+            self::assertStringContainsString('line "Coverage" [75.50, 80.50]', $mermaid);
+            self::assertStringContainsString('line "Max CRAP" [10.25, 12.34]', $mermaid);
+
+            $html = (new HtmlTrendFormatter(new SvgLineChartRenderer()))->format($report);
+            self::assertStringContainsString('75.50%', $html);
+            self::assertStringContainsString('80.50%', $html);
+        } finally {
+            if (is_string($previous)) {
+                setlocale(LC_NUMERIC, $previous);
+            }
+        }
     }
 }

@@ -64,7 +64,7 @@ final readonly class SvgLineChartRenderer
 
         foreach ($seriesList as $series) {
             foreach ($series->values as $value) {
-                if ($value === null) {
+                if ($value === null || (is_float($value) && !is_finite($value))) {
                     continue;
                 }
                 $floatVal = (float) $value;
@@ -73,8 +73,9 @@ final readonly class SvgLineChartRenderer
             }
         }
 
-        $lo = $fixedMin ?? max(0.0, ($min ?? 0.0) - 1.0);
-        $hi = max($lo + 1.0, $fixedMax ?? (($max ?? 10.0) + 1.0));
+        $lo = $fixedMin ?? (($min !== null && $min < 0.0) ? $min - 1.0 : max(0.0, ($min ?? 0.0) - 1.0));
+        $hi = $fixedMax ?? (($max ?? 10.0) + 1.0);
+        $hi = max($hi, $lo + max(1.0, abs($lo) * 1e-6));
 
         return [$lo, $hi];
     }
@@ -120,14 +121,14 @@ final readonly class SvgLineChartRenderer
             $label = $this->formatAxisValue($val) . $unit;
 
             $lines[] = sprintf(
-                '<line x1="%d" y1="%.1f" x2="%d" y2="%.1f" class="chart-grid" />',
+                '<line x1="%d" y1="%.1F" x2="%d" y2="%.1F" class="chart-grid-line" />',
                 self::PAD_LEFT,
                 $y,
                 self::PAD_LEFT + $plotWidth,
                 $y,
             );
             $lines[] = sprintf(
-                '<text x="%d" y="%.1f" text-anchor="end" class="chart-axis">%s</text>',
+                '<text x="%d" y="%.1F" text-anchor="end" class="chart-axis">%s</text>',
                 self::PAD_LEFT - 6,
                 $y + 4.0,
                 $this->escape($label),
@@ -153,7 +154,7 @@ final readonly class SvgLineChartRenderer
             }
             $x = $this->xForIndex($i, $count, $plotWidth);
             $labels[] = sprintf(
-                '<text x="%.1f" y="%d" text-anchor="middle" class="chart-axis">%s</text>',
+                '<text x="%.1F" y="%d" text-anchor="middle" class="chart-axis">%s</text>',
                 $x,
                 $y,
                 $this->escape($points[$i]->shortSha),
@@ -181,7 +182,7 @@ final readonly class SvgLineChartRenderer
 
         for ($i = 0; $i < $count; ++$i) {
             $value = $series->values[$i] ?? null;
-            if ($value === null) {
+            if ($value === null || (is_float($value) && !is_finite($value))) {
                 $segments = $this->flushSegment($segments, $currentSegment);
                 $currentSegment = [];
                 continue;
@@ -189,7 +190,7 @@ final readonly class SvgLineChartRenderer
 
             $x = $this->xForIndex($i, $count, $plotWidth);
             $y = $this->yForValue((float) $value, $yMin, $yMax, $plotHeight);
-            $currentSegment[] = sprintf('%.1f,%.1f', $x, $y);
+            $currentSegment[] = sprintf('%.1F,%.1F', $x, $y);
             $markers[] = $this->renderMarker($x, $y, $series, $points[$i], $value);
         }
 
@@ -230,11 +231,11 @@ final readonly class SvgLineChartRenderer
         TrendPoint $point,
         int|float $value,
     ): string {
-        $formattedValue = is_int($value) ? (string) $value : sprintf('%.2f', $value);
+        $formattedValue = is_int($value) ? (string) $value : sprintf('%.2F', $value);
         $tooltip = sprintf('%s (%s): %s = %s', $point->shortSha, $point->committedAt, $series->label, $formattedValue);
 
         return sprintf(
-            '<circle cx="%.1f" cy="%.1f" r="3.8" fill="%s" class="chart-dot"><title>%s</title></circle>',
+            '<circle cx="%.1F" cy="%.1F" r="3.8" fill="%s" class="chart-dot"><title>%s</title></circle>',
             $x,
             $y,
             $this->escape($series->color),
@@ -263,8 +264,8 @@ final readonly class SvgLineChartRenderer
         $rounded = round($value, 1);
 
         return abs($rounded - round($rounded)) < 0.05
-            ? (string) (int) round($rounded)
-            : sprintf('%.1f', $rounded);
+            ? sprintf('%.0F', round($rounded))
+            : sprintf('%.1F', $rounded);
     }
 
     private function escape(string $value): string

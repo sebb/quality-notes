@@ -170,12 +170,12 @@ HTML . "\n";
 
     private function formatPct(?float $value): string
     {
-        return $value !== null ? sprintf('%.2f%%', $value) : '—';
+        return $value !== null ? sprintf('%.2F%%', $value) : '—';
     }
 
     private function formatFloat(?float $value): string
     {
-        return $value !== null ? sprintf('%.2f', $value) : '—';
+        return $value !== null ? sprintf('%.2F', $value) : '—';
     }
 
     private function formatInt(?int $value): string
@@ -185,7 +185,7 @@ HTML . "\n";
 
     private function formatComplexity(?int $max, ?float $avg): string
     {
-        return ($max !== null && $avg !== null) ? sprintf('%d (avg %.2f)', $max, $avg) : '—';
+        return ($max !== null && $avg !== null) ? sprintf('%d (avg %.2F)', $max, $avg) : '—';
     }
 
     private function escape(string $value): string
@@ -238,7 +238,7 @@ body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background:
 .chart-title { fill: var(--text); font-size: 14px; font-weight: 600; }
 .chart-legend { fill: var(--muted); font-size: 11px; }
 .chart-axis { fill: var(--muted); font-size: 11px; }
-.chart-grid { stroke: var(--grid); stroke-width: 1; }
+.chart-grid-line { stroke: var(--grid); stroke-width: 1; }
 .chart-dot { stroke: var(--surface); stroke-width: 1.5; }
 .table-section h2 { margin: 0 0 12px; font-size: 1.2rem; }
 .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
