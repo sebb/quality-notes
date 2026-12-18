@@ -78,11 +78,13 @@ final class ReportCommandTest extends TestCase
 
         // Default --first-parent skips the merged side commit
         $tester->execute(['--no-fetch' => true, '--format' => 'mermaid']);
-        self::assertStringNotContainsString(substr($side, 0, 7), $tester->getDisplay());
+        self::assertStringContainsString('2 commit(s) analyzed', $tester->getDisplay());
+        self::assertStringContainsString('bar "Coverage" [80.00]', $tester->getDisplay());
 
         // --no-first-parent includes the merged side commit
         $tester->execute(['--no-fetch' => true, '--format' => 'mermaid', '--no-first-parent' => true]);
-        self::assertStringContainsString(substr($side, 0, 7), $tester->getDisplay());
+        self::assertStringContainsString('3 commit(s) analyzed', $tester->getDisplay());
+        self::assertStringContainsString('line "Coverage" [50.00, 80.00]', $tester->getDisplay());
 
         // Invalid format fails cleanly
         $exitInvalid = $tester->execute(['--no-fetch' => true, '--format' => 'pdf']);

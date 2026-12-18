@@ -233,7 +233,7 @@ final readonly class SvgLineChartRenderer
                 '<text x="%.1F" y="%d" text-anchor="middle" class="chart-axis">%s</text>',
                 $x,
                 $y,
-                $this->escape($points[$i]->shortSha),
+                $this->escape($points[$i]->committedAt),
             );
         }
 

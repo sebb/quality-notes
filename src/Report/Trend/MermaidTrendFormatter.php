@@ -6,6 +6,8 @@ namespace Sebb\QualityNotes\Report\Trend;
 
 final readonly class MermaidTrendFormatter
 {
+    private const int MAX_CATEGORICAL_X_LABELS = 8;
+
     public function format(TrendReport $report): string
     {
         $lines = [
@@ -39,42 +41,42 @@ final readonly class MermaidTrendFormatter
         $blocks = [];
 
         if ($report->hasCoverage) {
-            $blocks[] = $this->renderChart('Test Coverage (%)', 'Coverage %', $points, [
+            $blocks[] = $this->renderChart('Test Coverage (%)', 'Coverage %', '#16a34a', $points, [
                 ['line', 'Coverage', static fn (TrendPoint $p): ?float => $p->coveragePercentage],
             ], fixedRange: [0.0, 100.0]);
         }
 
         if ($report->hasComplexity) {
-            $blocks[] = $this->renderChart('Cognitive Complexity (max & avg)', 'Complexity', $points, [
+            $blocks[] = $this->renderChart('Cognitive Complexity (max & avg)', 'Complexity', '#dc2626, #f97316', $points, [
                 ['line', 'Max', static fn (TrendPoint $p): ?int => $p->cognitiveMax],
                 ['line', 'Avg', static fn (TrendPoint $p): ?float => $p->cognitiveAvg],
             ]);
-            $blocks[] = $this->renderChart('Cyclomatic Complexity (max & avg)', 'Complexity', $points, [
+            $blocks[] = $this->renderChart('Cyclomatic Complexity (max & avg)', 'Complexity', '#7c3aed, #a855f7', $points, [
                 ['line', 'Max', static fn (TrendPoint $p): ?int => $p->cyclomaticMax],
                 ['line', 'Avg', static fn (TrendPoint $p): ?float => $p->cyclomaticAvg],
             ]);
         }
 
         if ($report->hasCrap) {
-            $blocks[] = $this->renderChart('Max CRAP', 'CRAP', $points, [
+            $blocks[] = $this->renderChart('Max CRAP', 'CRAP', '#ca8a04', $points, [
                 ['line', 'Max CRAP', static fn (TrendPoint $p): ?float => $p->maxCrap],
             ]);
         }
 
         if ($report->hasTypes) {
-            $blocks[] = $this->renderChart('Type Coverage (%)', 'Typed %', $points, [
+            $blocks[] = $this->renderChart('Type Coverage (%)', 'Typed %', '#2563eb', $points, [
                 ['line', 'Type Coverage', static fn (TrendPoint $p): ?float => $p->typeCoveragePercentage],
             ], fixedRange: [0.0, 100.0]);
         }
 
         if ($report->hasMixed) {
-            $blocks[] = $this->renderChart('Explicit mixed Declarations', 'Count', $points, [
+            $blocks[] = $this->renderChart('Explicit mixed Declarations', 'Count', '#db2777', $points, [
                 ['bar', 'Explicit mixed', static fn (TrendPoint $p): ?int => $p->explicitMixed],
             ]);
         }
 
         if ($report->hasDebt) {
-            $blocks[] = $this->renderChart('Baseline Debt', 'Items', $points, [
+            $blocks[] = $this->renderChart('Baseline Debt', 'Items', '#0d9488', $points, [
                 ['bar', 'Total Debt', static fn (TrendPoint $p): ?int => $p->debtTotal],
             ]);
         }
@@ -90,19 +92,26 @@ final readonly class MermaidTrendFormatter
     private function renderChart(
         string $title,
         string $yLabel,
+        string $palette,
         array $points,
         array $seriesDefs,
         ?array $fixedRange = null,
     ): string {
         $filtered = $this->filterPoints($points, $seriesDefs);
-        $xLabels = array_map(static fn (TrendPoint $p): string => '"' . $p->shortSha . '"', $filtered);
+        $xAxis = $this->formatXAxis($filtered);
         $yRange = $this->resolveYAxisRange($filtered, $seriesDefs, $fixedRange);
 
         $chartLines = [
             '```mermaid',
+            '---',
+            'config:',
+            '  themeVariables:',
+            '    xyChart:',
+            sprintf('      plotColorPalette: "%s"', $this->escapeQuotes($palette)),
+            '---',
             'xychart-beta',
             sprintf('    title "%s"', $this->escapeQuotes($title)),
-            sprintf('    x-axis [%s]', implode(', ', $xLabels)),
+            sprintf('    x-axis %s', $xAxis),
             sprintf('    y-axis "%s" %s', $this->escapeQuotes($yLabel), $yRange),
         ];
 
@@ -119,6 +128,29 @@ final readonly class MermaidTrendFormatter
         $chartLines[] = '```';
 
         return implode("\n", $chartLines);
+    }
+
+    /**
+     * @param list<TrendPoint> $filtered
+     */
+    private function formatXAxis(array $filtered): string
+    {
+        $count = count($filtered);
+        if ($count <= self::MAX_CATEGORICAL_X_LABELS) {
+            $xLabels = array_map(
+                fn (TrendPoint $p): string => '"' . $this->escapeQuotes($p->committedAt) . '"',
+                $filtered,
+            );
+
+            return '[' . implode(', ', $xLabels) . ']';
+        }
+
+        return sprintf(
+            '"Commits (%s → %s)" 1 --> %d',
+            $this->escapeQuotes($filtered[0]->committedAt),
+            $this->escapeQuotes($filtered[$count - 1]->committedAt),
+            $count,
+        );
     }
 
     /**

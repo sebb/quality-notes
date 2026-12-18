@@ -117,13 +117,16 @@ final class TrendReportFormattersTest extends TestCase
         self::assertStringContainsString('Type Coverage (%)', $html);
         self::assertStringContainsString('Explicit mixed Declarations', $html);
         self::assertStringContainsString('Baseline Debt', $html);
+        self::assertStringContainsString('>2026-12-01</text>', $html);
 
         $mermaid = (new MermaidTrendFormatter())->format($report);
         self::assertStringContainsString('# Custom <Title>', $mermaid);
         self::assertStringContainsString('```mermaid', $mermaid);
         self::assertStringContainsString('xychart-beta', $mermaid);
+        self::assertStringContainsString('plotColorPalette: "#16a34a"', $mermaid);
+        self::assertStringContainsString('plotColorPalette: "#dc2626, #f97316"', $mermaid);
         // Unannotated commit 2222222 is skipped in Mermaid blocks (no null gaps)
-        self::assertStringContainsString('x-axis ["1111111", "3333333"]', $mermaid);
+        self::assertStringContainsString('x-axis ["2026-12-01", "2026-12-03"]', $mermaid);
         self::assertStringContainsString('line "Coverage" [80.00, 90.00]', $mermaid);
         self::assertStringContainsString('line "Max" [7, 5]', $mermaid);
         self::assertStringContainsString('line "Avg" [3.00, 2.00]', $mermaid);
@@ -207,6 +210,22 @@ final class TrendReportFormattersTest extends TestCase
         $html = (new HtmlTrendFormatter(new SvgLineChartRenderer()))->format($report);
         self::assertStringContainsString('kpi-neutral', $html);
         self::assertStringContainsString('kpi-bad', $html);
+
+        // 10 commits: switches Mermaid X-axis from categorical dates to numeric commit range
+        $tenEntries = [];
+        for ($i = 10; $i >= 1; --$i) {
+            $tenEntries[] = new HistoryEntry(
+                commitSha: str_repeat(dechex($i), 40),
+                shortSha: str_repeat(dechex($i), 7),
+                subject: 'Commit ' . $i,
+                committedAt: sprintf('2026-12-%02d', $i),
+                snapshot: new QualitySnapshot(
+                    coverage: new CoverageSummary(new ItemMetrics(10, 8)),
+                ),
+            );
+        }
+        $tenMermaid = (new MermaidTrendFormatter())->format((new TrendReportBuilder())->build($tenEntries, 'main'));
+        self::assertStringContainsString('x-axis "Commits (2026-12-01 → 2026-12-10)" 1 --> 10', $tenMermaid);
 
         // Single commit exercises xForIndex($count <= 1) and Mermaid bar fallback
         $singleReport = (new TrendReportBuilder())->build([$entries[0]], 'HEAD');
