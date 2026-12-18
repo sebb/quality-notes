@@ -68,13 +68,28 @@ jobs:
           pr-comment: 'true'
           annotations: 'true'
 
+      - name: Publish quality trend summary
+        run: bin/quality-notes report --no-fetch --format=mermaid >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build and smoke-test PHAR
         run: |
           composer build:phar
           php -r 'exit(is_file("phar://build/quality-notes.phar/build/container.php") ? 0 : 1);'
+          php -r 'exit(is_file("phar://build/quality-notes.phar/templates/trend-report.html.php") ? 0 : 1);'
           build/quality-notes.phar --version
           build/quality-notes.phar list
           build/quality-notes.phar history --no-fetch --limit=5
+          build/quality-notes.phar report --no-fetch --format=html --out=build/trend-report.html
+          test -s build/trend-report.html
+          build/quality-notes.phar report --no-fetch --format=mermaid --out=build/trend-report.md
+          test -s build/trend-report.md
+
+      - name: Upload HTML trend report
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-trend-report
+          path: build/trend-report.html
+          retention-days: 14
 
       - name: Build and smoke-test Docker image
         run: |
@@ -82,6 +97,8 @@ jobs:
           docker run --rm quality-notes:ci --version
           docker run --rm quality-notes:ci list
           docker run --rm -v "$PWD":/workspace -w /workspace quality-notes:ci history --no-fetch --limit=5
+          docker run --rm --entrypoint "" -v "$PWD":/workspace -w /workspace quality-notes:ci \
+            sh -c 'quality-notes report --no-fetch --format=html --out=/tmp/trend-report.html && test -s /tmp/trend-report.html'
           docker run --rm --entrypoint "" -v "$PWD":/workspace -w /workspace quality-notes:ci \
             sh -c 'quality-notes compare --clover=coverage.xml --source=src --base=HEAD --no-fetch --gitlab-codequality=/tmp/gl-code-quality.json --sarif=/tmp/quality-notes.sarif && test -s /tmp/gl-code-quality.json && test -s /tmp/quality-notes.sarif'
           python3 - << 'PY'
