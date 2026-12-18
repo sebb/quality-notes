@@ -303,10 +303,10 @@
                 "max": 19
             },
             "cognitive": {
-                "total": 660,
-                "avg": 3.17,
-                "max": 15,
-                "hotspots": 0
+                "total": 662,
+                "avg": 3.18,
+                "max": 16,
+                "hotspots": 1
             }
         },
         "items": {
@@ -844,10 +844,10 @@
                     "max": 14
                 },
                 "cognitive": {
-                    "total": 110,
-                    "avg": 3.33,
-                    "max": 15,
-                    "hotspots": 0
+                    "total": 112,
+                    "avg": 3.39,
+                    "max": 16,
+                    "hotspots": 1
                 }
             },
             "Sebb\\QualityNotes\\Report\\ReportFormat": {
@@ -980,224 +980,269 @@
             "params": {
                 "percentage": 100.0,
                 "typed": 456,
-                "total": 456
+                "total": 456,
+                "mixed": 2
             },
             "returns": {
                 "percentage": 100.0,
                 "typed": 189,
-                "total": 189
+                "total": 189,
+                "mixed": 0
             },
             "properties": {
                 "percentage": 100.0,
                 "typed": 146,
-                "total": 146
+                "total": 146,
+                "mixed": 0
             },
             "constants": {
                 "percentage": 100.0,
                 "typed": 10,
-                "total": 10
-            }
+                "total": 10,
+                "mixed": 0
+            },
+            "mixed": 2
         },
         "items": {
             "Sebb\\QualityNotes\\Analysis\\AnalysisResult": {
                 "percentage": 100.0,
                 "typed": 2,
-                "total": 2
+                "total": 2,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Analysis\\CognitiveComplexityCalculator": {
                 "percentage": 100.0,
                 "typed": 49,
-                "total": 49
+                "total": 49,
+                "mixed": 1
             },
             "Sebb\\QualityNotes\\Analysis\\ComplexityAccumulator": {
                 "percentage": 100.0,
                 "typed": 20,
-                "total": 20
+                "total": 20,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Analysis\\CyclomaticComplexityCalculator": {
                 "percentage": 100.0,
                 "typed": 10,
-                "total": 10
+                "total": 10,
+                "mixed": 1
             },
             "Sebb\\QualityNotes\\Analysis\\SourceAnalyzer": {
                 "percentage": 100.0,
                 "typed": 37,
-                "total": 37
+                "total": 37,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Analysis\\TypeCoverageCalculator": {
                 "percentage": 100.0,
                 "typed": 12,
-                "total": 12
+                "total": 12,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Command\\BackfillCommand": {
                 "percentage": 100.0,
                 "typed": 77,
-                "total": 77
+                "total": 77,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Command\\CompareCommand": {
                 "percentage": 100.0,
                 "typed": 66,
-                "total": 66
+                "total": 66,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Command\\HistoryCommand": {
                 "percentage": 100.0,
                 "typed": 56,
-                "total": 56
+                "total": 56,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Command\\HistoryTarget": {
                 "percentage": 100.0,
                 "typed": 9,
-                "total": 9
+                "total": 9,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Command\\RecordCommand": {
                 "percentage": 100.0,
                 "typed": 16,
-                "total": 16
+                "total": 16,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Complexity\\ComplexityDistribution": {
                 "percentage": 100.0,
                 "typed": 6,
-                "total": 6
+                "total": 6,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Complexity\\ComplexityItemMetrics": {
                 "percentage": 100.0,
                 "typed": 6,
-                "total": 6
+                "total": 6,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Complexity\\ComplexityProjectMetrics": {
                 "percentage": 100.0,
                 "typed": 6,
-                "total": 6
+                "total": 6,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Complexity\\ComplexitySummary": {
                 "percentage": 100.0,
                 "typed": 3,
-                "total": 3
+                "total": 3,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Coverage\\CloverParser": {
                 "percentage": 100.0,
                 "typed": 15,
-                "total": 15
+                "total": 15,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Coverage\\CoverageSummary": {
                 "percentage": 100.0,
                 "typed": 2,
-                "total": 2
+                "total": 2,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Coverage\\ItemMetrics": {
                 "percentage": 100.0,
                 "typed": 14,
-                "total": 14
+                "total": 14,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Diff\\ComplexityDiff": {
                 "percentage": 100.0,
                 "typed": 12,
-                "total": 12
+                "total": 12,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Diff\\ComplexityDiffer": {
                 "percentage": 100.0,
                 "typed": 5,
-                "total": 5
+                "total": 5,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Diff\\ComplexityItemDiff": {
                 "percentage": 100.0,
                 "typed": 11,
-                "total": 11
+                "total": 11,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Diff\\CoverageDiff": {
                 "percentage": 100.0,
                 "typed": 10,
-                "total": 10
+                "total": 10,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Diff\\CoverageDiffer": {
                 "percentage": 100.0,
                 "typed": 5,
-                "total": 5
+                "total": 5,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Diff\\ItemDiff": {
                 "percentage": 100.0,
                 "typed": 13,
-                "total": 13
+                "total": 13,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Diff\\QualityDiff": {
                 "percentage": 100.0,
                 "typed": 3,
-                "total": 3
+                "total": 3,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Diff\\TypeCoverageDiff": {
                 "percentage": 100.0,
                 "typed": 8,
-                "total": 8
+                "total": 8,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Diff\\TypeCoverageDiffer": {
                 "percentage": 100.0,
                 "typed": 5,
-                "total": 5
+                "total": 5,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Diff\\TypeCoverageItemDiff": {
                 "percentage": 100.0,
                 "typed": 7,
-                "total": 7
+                "total": 7,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Git\\GitNotesStorage": {
                 "percentage": 100.0,
                 "typed": 67,
-                "total": 67
+                "total": 67,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Git\\HistoryEntry": {
                 "percentage": 100.0,
                 "typed": 6,
-                "total": 6
+                "total": 6,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Git\\ResolvedBaseline": {
                 "percentage": 100.0,
                 "typed": 3,
-                "total": 3
+                "total": 3,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Report\\ConsoleFormatter": {
                 "percentage": 100.0,
                 "typed": 77,
-                "total": 77
+                "total": 77,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Report\\JsonFormatter": {
                 "percentage": 100.0,
                 "typed": 3,
-                "total": 3
+                "total": 3,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Report\\MarkdownFormatter": {
                 "percentage": 100.0,
                 "typed": 100,
-                "total": 100
+                "total": 100,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Serializer\\QualitySerializer": {
                 "percentage": 100.0,
                 "typed": 14,
-                "total": 14
+                "total": 14,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Snapshot\\QualitySnapshot": {
                 "percentage": 100.0,
                 "typed": 11,
-                "total": 11
+                "total": 11,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Snapshot\\SnapshotAssembler": {
                 "percentage": 100.0,
                 "typed": 6,
-                "total": 6
+                "total": 6,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Types\\TypeBucket": {
                 "percentage": 100.0,
                 "typed": 11,
-                "total": 11
+                "total": 11,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Types\\TypeCoverageMetrics": {
                 "percentage": 100.0,
                 "typed": 16,
-                "total": 16
+                "total": 16,
+                "mixed": 0
             },
             "Sebb\\QualityNotes\\Types\\TypeCoverageSummary": {
                 "percentage": 100.0,
                 "typed": 2,
-                "total": 2
+                "total": 2,
+                "mixed": 0
             }
         }
     }
