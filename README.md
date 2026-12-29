@@ -165,7 +165,7 @@ In the default `auto` mode, the action:
 >
 >       - name: Upload SARIF to GitHub Code Scanning
 >         if: always() && steps.quality.outputs.sarif != ''
->         uses: github/codeql-action/upload-sarif@v3
+>         uses: github/codeql-action/upload-sarif@v4
 >         with:
 >           sarif_file: ${{ steps.quality.outputs.sarif }}
 > ```
