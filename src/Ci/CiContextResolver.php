@@ -67,7 +67,7 @@ final readonly class CiContextResolver
         $isDefaultBranchPush = $mrIid === null && $commitBranch !== null && $commitBranch === $recordBranch;
 
         $commentToken = $this->readEnv($env, 'GITLAB_TOKEN');
-        $gitPushToken = $commentToken ?? $this->readEnv($env, 'CI_JOB_TOKEN');
+        $gitPushToken = $this->readEnv($env, 'CI_JOB_TOKEN');
 
         $apiBaseUrl = $this->readEnv($env, 'CI_API_V4_URL');
         if ($apiBaseUrl !== null) {
