@@ -100,7 +100,7 @@ final class CiContextResolverTest extends TestCase
             'GITLAB_TOKEN' => 'glpat-secret',
             'CI_JOB_TOKEN' => 'job-token',
             'CI_PROJECT_ID' => '55',
-            'CI_PROJECT_URL' => 'https://gitlab.com/sebb/quality-notes',
+            'CI_PROJECT_URL' => 'https://gitlab.example.com/org/repo',
         ]);
 
         self::assertSame(CiProvider::GitLab, $context->provider);
@@ -109,8 +109,30 @@ final class CiContextResolverTest extends TestCase
         self::assertNull($context->pullRequestId);
         self::assertSame('55', $context->repositoryId);
         self::assertSame('glpat-secret', $context->getCommentToken());
-        self::assertSame('glpat-secret', $context->getGitPushToken());
-        self::assertSame('https://gitlab.com/sebb/quality-notes', $context->gitProjectUrl);
+        self::assertSame('job-token', $context->getGitPushToken());
+        self::assertSame('https://gitlab.example.com/org/repo', $context->gitProjectUrl);
+
+        $remoteAuth = $context->buildGitRemoteAuth('https://gitlab.example.com/org/repo.git');
+        self::assertInstanceOf(GitRemoteAuth::class, $remoteAuth);
+        self::assertSame('Basic ' . base64_encode('gitlab-ci-token:job-token'), $remoteAuth->getAuthorizationHeader());
+        self::assertSame('job-token', $remoteAuth->getSecretToRedact());
+    }
+
+    public function testDoesNotUseGitLabCommentTokenForGitPush(): void
+    {
+        $resolver = new CiContextResolver();
+
+        $commentTokenOnly = $resolver->resolve(env: [
+            'GITLAB_CI' => 'true',
+            'CI_DEFAULT_BRANCH' => 'main',
+            'CI_COMMIT_BRANCH' => 'main',
+            'GITLAB_TOKEN' => 'glpat-comment-only',
+            'CI_PROJECT_URL' => 'https://gitlab.example.com/org/repo',
+        ]);
+
+        self::assertSame('glpat-comment-only', $commentTokenOnly->getCommentToken());
+        self::assertNull($commentTokenOnly->getGitPushToken());
+        self::assertNull($commentTokenOnly->buildGitRemoteAuth('https://gitlab.example.com/org/repo.git'));
     }
 
     public function testBuildsGitLabHttpsRemoteAuthWithoutCredentialsInUrlAndRejectsPlaintextHttp(): void

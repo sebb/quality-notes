@@ -426,15 +426,16 @@ Options:
 - Quality gates: `--fail-under`, `--max-drop`, `--max-cognitive-complexity`, `--max-complexity-increase`, `--max-cyclomatic-complexity`, `--max-cyclomatic-increase`, `--min-type-coverage`, `--max-type-coverage-drop`, `--max-mixed-types`, `--max-mixed-types-increase`, `--max-debt`, `--max-debt-increase`, `--max-crap`, `--max-crap-increase`, and `--new-file-coverage-threshold`
 
 Provider environment variables:
-- **GitLab CI:** Uses `GITLAB_CI`, `CI_DEFAULT_BRANCH`, `CI_MERGE_REQUEST_TARGET_BRANCH_NAME`, `CI_MERGE_REQUEST_IID`, `CI_COMMIT_BRANCH`, `CI_API_V4_URL`, `CI_PROJECT_ID`, `CI_PROJECT_URL` / `CI_SERVER_HOST` + `CI_PROJECT_PATH`, `CI_JOB_URL`, `CI_JOB_TOKEN` (note pushes in GitLab 17.2+), and optional `GITLAB_TOKEN` (`api` scope for sticky MR comments, or `write_repository` for pushing notes on older GitLab).
+- **GitLab CI:** Uses `GITLAB_CI`, `CI_DEFAULT_BRANCH`, `CI_MERGE_REQUEST_TARGET_BRANCH_NAME`, `CI_MERGE_REQUEST_IID`, `CI_COMMIT_BRANCH`, `CI_API_V4_URL`, `CI_PROJECT_ID`, `CI_PROJECT_URL` / `CI_SERVER_HOST` + `CI_PROJECT_PATH`, `CI_JOB_URL`, `CI_JOB_TOKEN` (Git fetch/push auth, including note pushes), and optional `GITLAB_TOKEN` (`api` scope for sticky MR comments only; never used for Git pushes).
 - **GitHub Actions:** Uses `GITHUB_ACTIONS`, `GITHUB_BASE_REF`, `GITHUB_EVENT_NAME`, `GITHUB_REF_NAME`, `GITHUB_EVENT_PATH`, `GITHUB_PR_NUMBER`, `GITHUB_REF`, `GITHUB_REPOSITORY`, `GITHUB_API_URL`, `GITHUB_SERVER_URL`, `GITHUB_RUN_ID`, `GITHUB_STEP_SUMMARY`, and `GH_TOKEN` / `GITHUB_TOKEN`.
 
 ## GitLab CI Usage
 
 1. Set `GIT_DEPTH: 0` so Git history is available for `git merge-base` and baseline lookup (handled automatically by the reusable template below).
-2. Allow CI to push `refs/notes/quality` on your default branch:
-   - **GitLab 17.2+ (`CI_JOB_TOKEN`):** Enable **Settings ➔ CI/CD ➔ Job token permissions ➔ Allow Git push requests to the repository** (no extra token needed for pushing notes or rendering MR Code Quality widgets via `artifacts:reports:codequality`).
-   - **Project Access Token (`GITLAB_TOKEN`):** Optional; only needed if you also want sticky Merge Request comments (`mr_comment: true` / `--comment`, `api` scope) or note pushes on older GitLab (`Maintainer` + `write_repository` scope), stored as a masked CI/CD variable.
+2. Allow CI to push `refs/notes/quality` on your default branch via `CI_JOB_TOKEN`:
+   - Enable **Settings ➔ CI/CD ➔ Job token permissions ➔ Allow Git push requests to the repository** (no extra token needed for pushing notes or rendering MR Code Quality widgets via `artifacts:reports:codequality`).
+3. *(Optional)* Allow sticky Merge Request comments (`mr_comment: true` / `--comment`):
+   - **Comment Token (`GITLAB_TOKEN`):** Create a Project Access Token with **`Reporter`** role and **`api`** scope, and store it as a **Masked** (unprotected) CI/CD variable so merge request pipelines can post comments. `GITLAB_TOKEN` is only used for MR comments and never overrides `CI_JOB_TOKEN` for Git pushes.
 
 ### Reusable Template / Component (Recommended)
 
